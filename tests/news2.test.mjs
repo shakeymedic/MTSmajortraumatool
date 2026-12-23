@@ -8,8 +8,9 @@
 //   Pulse     <=40 3 | 41-50 1 | 51-90 0 | 91-110 1 | 111-130 2 | >=131 3
 //   Conscious new confusion/V/P/U 3 (the tool uses GCS under 15)
 //   Temp      <=35.0 3 | 35.1-36.0 1 | 36.1-38.0 0 | 38.1-39.0 1 | >=39.1 2
-// Total 0-4 low, 5-6 medium, 7+ high; a 3 in any one parameter also raises the band (the tool
-// calls this "Medium"; RCP calls it "low-medium").
+// Total 0-4 low, 5-6 medium, 7+ high; a 3 in any one parameter is "low-medium" (RCP).
+// Tests marked "todo" record where this tool differs from RCP and from the Major Trauma
+// documentation tool, which already has both fixes: they are reported but do not fail.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -73,14 +74,20 @@ test('bands: 4 low, 5 and 6 medium, 7 high, a single 3 is raised', () => {
     assert.equal(seven.band, 'High');
     const single = calcNews2({ ...NORMAL, gcs: 14 });
     assert.equal(single.total, 3);
-    assert.equal(single.band, 'Medium');
+    assert.notEqual(single.band, 'Low');
+});
+
+test('a single 3 is labelled low-medium, as RCP NEWS2 does', { todo: 'tool labels it "Medium"' }, () => {
+    assert.equal(calcNews2({ ...NORMAL, gcs: 14 }).band, 'Low-medium');
+});
+
+test('a blank observations row shows no score', { todo: 'tool shows "0* Low" because oxygen is counted before anything is entered' }, () => {
+    assert.equal(calcNews2({ hr: '', bp: '', rr: '', spo2: '', onO2: false, temp: '', gcs: '' }), null);
 });
 
 test('missing values give a partial score marked as incomplete', () => {
     assert.equal(calcNews2({ hr: 120 }).total, 2);
     assert.equal(calcNews2({ hr: 120 }).partial, true);
-    assert.equal(calcNews2({}).partial, true); // oxygen is always counted
-    assert.equal(calcNews2({ onO2: false }).total, 0);
 });
 
 test('in the browser: loads with no script errors and the obs table shows the score', async () => {
