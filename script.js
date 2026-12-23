@@ -85,7 +85,6 @@ document.addEventListener('DOMContentLoaded', () => {
             else if (spo2 <= 95) parts.spo2 = 1;
             else parts.spo2 = 0;
         }
-        parts.o2 = onO2 ? 2 : 0;
         if (!isNaN(sys)) {
             if (sys <= 90) parts.bp = 3;
             else if (sys <= 100) parts.bp = 2;
@@ -110,13 +109,15 @@ document.addEventListener('DOMContentLoaded', () => {
             else parts.temp = 2;
         }
 
+        if (Object.keys(parts).length === 0) return null; // no physiological values entered yet for this row
+        parts.o2 = onO2 ? 2 : 0;
         const scoredKeys = Object.keys(parts);
-        if (scoredKeys.length === 0) return null; // nothing entered yet for this row
         const total = scoredKeys.reduce((sum, k) => sum + parts[k], 0);
         const anyThree = scoredKeys.some(k => parts[k] === 3);
         let band, colorClass;
         if (total >= 7) { band = 'High'; colorClass = 'news2-high'; }
-        else if (total >= 5 || anyThree) { band = 'Medium'; colorClass = 'news2-medium'; }
+        else if (total >= 5) { band = 'Medium'; colorClass = 'news2-medium'; }
+        else if (anyThree) { band = 'Low-medium'; colorClass = 'news2-medium'; } // RCP: a 3 in any single parameter
         else { band = 'Low'; colorClass = 'news2-low'; }
         const complete = ['rr','spo2','o2','bp','hr','consciousness','temp'].every(k => k in parts);
         return { total, band, colorClass, partial: !complete };
