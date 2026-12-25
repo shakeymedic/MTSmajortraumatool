@@ -1,8 +1,31 @@
 document.addEventListener('DOMContentLoaded', () => {
+    // Safe storage: falls back to in-memory when localStorage is unavailable (sandboxed/file:// contexts)
+    const _storage = (() => {
+        const mem = {};
+        try { localStorage.setItem('__t','1'); localStorage.removeItem('__t'); return localStorage; }
+        catch(e) { return { unsaved:true, getItem:k=>mem[k]??null, setItem:(k,v)=>{mem[k]=String(v);}, removeItem:k=>{delete mem[k];} }; }
+    })();
+    const STORAGE_KEY = 'wmebem_trauma_data';
+
+
+    // Every piece of user-entered text is escaped before it goes into innerHTML, so that text such as
+    // "<L side" is documented verbatim rather than being swallowed as an HTML tag.
+    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    // A copy of the record that is safe to write into the note
+    const escapedCopy = (v) => typeof v === 'string' ? esc(v).replace(/\n/g, '<br>')
+        : Array.isArray(v) ? v.map(escapedCopy)
+        : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, escapedCopy(x)])) : v;
+    // Unexamined findings are never documented as normal: they are printed as "Not assessed".
+    // Values that were simply not entered are printed as "Not recorded".
+    const NA = 'Not assessed';
+    const NR = 'Not recorded';
+
     // --- DATA STORE ---
-    const DATA_VERSION = '3.2';
+    const DATA_VERSION = '3.6';
     let patientData = {
         _version: DATA_VERSION,
+        _savedAt: '',
+        _manualEdits: { initial: null, secondary: null },
         topbar: { codeRed: '', merit: '', ctc: '', edConsultant: '', mtsFellow: '', teamLeader: '' },
         zero: { self: false, leader: false, roles: false, brief: false, env: false, ppe: false, notes: '' },
         arrival: { time: '', specialties: [], consultantTime: '' },
@@ -11,11 +34,11 @@ document.addEventListener('DOMContentLoaded', () => {
             txaBolusDose: 'None', txaBolusTime: '', txaInfusion: false, txaInfusionTime: ''
         },
         prehosp: { notes: '', history: {a:'', m:'', p:'', l:'', e:''} },
-        airway: { status: 'Patent', rsi: false, rsiData: {size:'', length:'', grade:'', etco2:'', drugs:'', time:'', preGcs:''}, adjuncts: [], collar: false, blocks: false, traumaMat: false, notes: '', treatmentGiven: [], treatmentGivenFree: '', phIntubation: false, phIntubationGcs: '' },
-        breathing: { rr: '', sats: '', o2: 'Air', fio2: '', findings: [], notes: '', treatmentGiven: [], treatmentGivenFree: '' },
+        airway: { status: '', rsi: false, rsiData: {size:'', length:'', grade:'', etco2:'', drugs:'', time:'', preGcs:''}, adjuncts: [], collar: false, blocks: false, traumaMat: false, notes: '', treatmentGiven: [], treatmentGivenFree: '', phIntubation: false, phIntubationGcs: '' },
+        breathing: { rr: '', sats: '', o2: '', fio2: '', findings: [], notes: '', treatmentGiven: [], treatmentGivenFree: '' },
         circulation: { hr: '', bp: '', crt: '', lines: [], bodyFindings: [], txa: 'None', txaTime: '', binder: false, binderTime: '', ktd: false, ktdTime: '', tourniquet: false, tourniquetTime: '', notes: '', treatmentGiven: [], treatmentGivenFree: '' },
         mhp: { activated: false, time: '', crystalloid: '', units: { rbc: [], ffp: [], plt: [], cryo: [] } },
-        disability: { avpu: 'Alert', headInjury: false, gcsE: 4, gcsV: 5, gcsM: 6, pupilL: '', pupilR: '', glucose: '', ma4l: false, treatmentGiven: [], treatmentGivenFree: '' },
+        disability: { avpu: '', headInjury: false, gcsE: '', gcsV: '', gcsM: '', pupilL: '', pupilR: '', glucose: '', ma4l: false, treatmentGiven: [], treatmentGivenFree: '' },
         exposure: { temp: '', notes: '', treatmentGiven: [], treatmentGivenFree: '' },
         ecg: { done: false, time: '', findings: '' },
         obs: [], // Serial Observations
@@ -37,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
             primary: { name: '', agreed: '', time: '' },
             secondary: { name: '', agreed: '', time: '' }
         },
-        neuroExam: { pul: '5/5', sul: 'Intact', pur: '5/5', sur: 'Intact', pll: '5/5', sll: 'Intact', plr: '5/5', slr: 'Intact' },
+        neuroExam: { pul: '', sul: '', pur: '', sur: '', pll: '', sll: '', plr: '', slr: '' },
         definitive: { furtherImaging: false, furtherImagingDetails: '', tetanus: false, meds: [], disposition: '', plan: '', mtsAdmission: '' },
         problemList: '',
         signoff: { name: '', signedBy: '', date: '' }
@@ -46,7 +69,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const SS_AREAS = [
         { id: 'head', label: 'Head', normal: 'Normocephalic, atraumatic. No boggy masses.', tags: ['Laceration', 'Haematoma', 'Bony Tenderness', 'Depressed Fracture', 'Base of Skull Signs'] },
         { id: 'face', label: 'Face', normal: 'No bony tenderness, deformity or asymmetry.', tags: ['Laceration', 'Bony Tenderness', 'Le Fort instability', 'Nasal Deformity', 'Septal Haematoma'] },
-        { id: 'eyes', label: 'Eyes', normal: 'PERLA. Extra-ocular movements intact. No injury.', tags: ['Racoon Eyes', 'Subconj. Haem', 'Hyphema', 'Global Rupture Suspected', 'Entrapment'] },
+        { id: 'eyes', label: 'Eyes', normal: 'PERLA. Extra-ocular movements intact. No injury.', tags: ['Racoon Eyes', 'Subconj. Haem', 'Hyphaema', 'Globe Rupture Suspected', 'Entrapment'] },
         { id: 'neck', label: 'Neck', normal: 'Trachea central. No step deformity or tenderness. Soft tissues normal.', tags: ['C-Spine Tenderness', 'Step Deformity', 'Tracheal Deviation', 'Subcut Emphysema', 'Haematoma'] },
         { id: 'chest', label: 'Chest', normal: 'Chest expansion equal. Resonant. Vesicular breath sounds. No tenderness.', tags: ['Crepitus', 'Bruising', 'Rib Tenderness', 'Reduced Expansion', 'Surgical Emphysema'] },
         { id: 'abdo', label: 'Abdomen', normal: 'Soft, non-tender, non-distended. No guarding.', tags: ['Distended', 'Seatbelt Sign', 'Guarding', 'Rigidity', 'Tenderness', 'Evisceration'] },
@@ -58,6 +81,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const BREATHING_OPTS = ['Chest Wall Injury', 'Sucking Chest Wound', 'Flail Segment', 'Surgical Emphysema', 'Crepitus', 'Bruising', 'Deformity', 'Reduced Expansion'];
     const BODY_REGION_OPTS = ['Scalp', 'Face', 'Chest', 'Abdomen', 'Pelvis', 'Back', 'Arms', 'Legs', 'Open Wounds'];
+    const CANNED_CIRC = 'No external bleeding, abdomen SNT, pelvis symmetrical and appears stable, no long bone deformity.';
     const CANNULA_SIZES = ['14G (Orange)', '16G (Grey)', '18G (Green)', '20G (Pink)', '22G (Blue)'];
 
     // --- NEWS2 (National Early Warning Score 2) ---
@@ -69,7 +93,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const sysBpStr = (o.bp || '').split('/')[0];
         const sys = parseFloat(sysBpStr);
         const gcs = parseFloat(o.gcs);
-        const onO2 = !!o.onO2;
         const parts = {};
 
         if (!isNaN(rr)) {
@@ -110,7 +133,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (Object.keys(parts).length === 0) return null; // no physiological values entered yet for this row
-        parts.o2 = onO2 ? 2 : 0;
+        if (o.onO2 === true) parts.o2 = 2;
+        else if (o.onO2 === false) parts.o2 = 0; // anything else = not recorded, so the score stays partial
         const scoredKeys = Object.keys(parts);
         const total = scoredKeys.reduce((sum, k) => sum + parts[k], 0);
         const anyThree = scoredKeys.some(k => parts[k] === 3);
@@ -121,6 +145,18 @@ document.addEventListener('DOMContentLoaded', () => {
         else { band = 'Low'; colorClass = 'news2-low'; }
         const complete = ['rr','spo2','o2','bp','hr','consciousness','temp'].every(k => k in parts);
         return { total, band, colorClass, partial: !complete };
+    }
+
+    // RCP: NEWS should not be used in children (under 16) or in pregnancy. The adult HR/BP/RR alert
+    // thresholds do not apply to children either.
+    function isUnder16() {
+        const age = parseFloat(patientData.atmist.age);
+        return !isNaN(age) && age < 16;
+    }
+    function news2Exclusion() {
+        if (isUnder16()) return 'under 16';
+        if (patientData.atmist.pregnancy === 'Pregnant') return 'pregnant';
+        return '';
     }
 
     const getEl = (id) => document.getElementById(id);
@@ -153,23 +189,43 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.textContent = willShow ? '− Hide quick options' : '+ Quick options';
     }));
 
+    // Times are HH:MM only, so differences are taken as the nearest interpretation across midnight
+    // (within +/- 12 hours): arrival 23:50 and an event at 00:10 is +20min, not -1420min.
     function minutesBetween(t1, t2) {
         if(!t1 || !t2) return null;
         const [h1,m1] = t1.split(':').map(Number);
         const [h2,m2] = t2.split(':').map(Number);
         if(isNaN(h1)||isNaN(m1)||isNaN(h2)||isNaN(m2)) return null;
-        return (h2*60+m2) - (h1*60+m1);
+        let diff = (h2*60+m2) - (h1*60+m1);
+        if(diff < -720) diff += 1440;
+        else if(diff > 720) diff -= 1440;
+        return diff;
     }
     function elapsedStr(arrival, event) {
         const mins = minutesBetween(arrival, event);
         if(mins === null) return '';
-        const sign = mins < 0 ? '-' : '+';
-        return ` (+${Math.abs(mins)}min)`;
+        return mins < 0 ? ` (${Math.abs(mins)}min before arrival)` : ` (+${mins}min)`;
     }
 
     // --- LOCAL STORAGE & RESTORE ---
+    let suppressSave = false; // set while clearing the record so nothing is written back before reload
     function saveState() {
-        localStorage.setItem('wmebem_trauma_data', JSON.stringify(patientData));
+        if(suppressSave) return;
+        patientData._savedAt = new Date().toISOString();
+        try {
+            _storage.setItem(STORAGE_KEY, JSON.stringify(patientData));
+            showSaveStatus(!_storage.unsaved);
+        } catch(e) { showSaveStatus(false); }
+    }
+    // Never claim to be saving when the browser is refusing to store the record
+    function showSaveStatus(ok) {
+        getEl('saveStatus').classList.toggle('hidden', !ok);
+        getEl('saveFailed').classList.toggle('hidden', ok);
+    }
+    function clearRecordAndReload() {
+        suppressSave = true;
+        _storage.removeItem(STORAGE_KEY);
+        location.reload();
     }
 
     function deepMerge(target, source) {
@@ -185,7 +241,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function loadState() {
-        const saved = localStorage.getItem('wmebem_trauma_data');
+        const saved = _storage.getItem(STORAGE_KEY);
         if (saved) {
             try {
                 const parsed = JSON.parse(saved);
@@ -203,7 +259,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if(!patientData.investigations.efast) patientData.investigations.efast = {ruq:'', luq:'', pelvis:'', pericardial:'', lung:''};
                 if(patientData.investigations.efast.lung === undefined) patientData.investigations.efast.lung = '';
                 if(patientData.disability.ma4l === undefined) patientData.disability.ma4l = false;
-                if(!patientData.neuroExam) patientData.neuroExam = { pul:'5/5', sul:'Intact', pur:'5/5', sur:'Intact', pll:'5/5', sll:'Intact', plr:'5/5', slr:'Intact' };
+                if(!patientData.neuroExam) patientData.neuroExam = { pul: '', sul: '', pur: '', sur: '', pll: '', sll: '', plr: '', slr: '' };
                 if(!patientData.checkpoints) patientData.checkpoints = { primary:{name:'', agreed:'', time:''}, secondary:{name:'', agreed:'', time:''} };
                 if(!patientData.definitive) patientData.definitive = { furtherImaging:false, furtherImagingDetails:'', tetanus:false, meds:[], disposition:'', plan:'', mtsAdmission:'' };
                 if(!patientData.definitive.meds) patientData.definitive.meds = [];
@@ -309,8 +365,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (patientData.obs) {
                     patientData.obs.forEach(o => {
                         if (o.temp === undefined) o.temp = '';
-                        if (o.onO2 === undefined) o.onO2 = false;
+                        if (o.onO2 === undefined) o.onO2 = '';
                     });
+                }
+                // Up to v3.5 the form started with normal findings already filled in, so an untouched normal value in an
+                // older record cannot be told apart from an examined one. Treat it as not assessed.
+                if(parsed._version !== DATA_VERSION) {
+                    const a = patientData.airway, b = patientData.breathing, d = patientData.disability, ne = patientData.neuroExam;
+                    if(a.status === 'Patent' && !a.adjuncts.length) a.status = '';
+                    if(b.o2 === 'Air') b.o2 = '';
+                    if(d.avpu === 'Alert' && d.gcsE === 4 && d.gcsV === 5 && d.gcsM === 6 && !d.pupilL && !d.pupilR) { d.avpu = ''; d.gcsE = d.gcsV = d.gcsM = ''; }
+                    if(Object.keys(ne).every(k => ne[k] === (k.startsWith('p') ? '5/5' : 'Intact'))) Object.keys(ne).forEach(k => { ne[k] = ''; });
+                    patientData.obs.forEach(o => { if(o.onO2 === false) o.onO2 = ''; });
+                    const renamed = { 'Hyphema': 'Hyphaema', 'Global Rupture Suspected': 'Globe Rupture Suspected' };
+                    patientData.secondary.eyes.tags = patientData.secondary.eyes.tags.map(t => renamed[t] || t);
+                    patientData._version = DATA_VERSION;
                 }
                 restoreUI();
             } catch (e) { console.error("Error loading save data", e); }
@@ -456,22 +525,6 @@ document.addEventListener('DOMContentLoaded', () => {
         { const r = document.querySelector(`input[name="disability_gcsE"][value="${p.disability.gcsE}"]`); if(r) r.checked = true; }
         { const r = document.querySelector(`input[name="disability_gcsV"][value="${p.disability.gcsV}"]`); if(r) r.checked = true; }
         { const r = document.querySelector(`input[name="disability_gcsM"][value="${p.disability.gcsM}"]`); if(r) r.checked = true; }
-        // Restore glucose alert
-        const glucoseAlert = getEl('glucose_alert');
-        const gv = parseFloat(p.disability.glucose);
-        if(glucoseAlert) glucoseAlert.classList.toggle('hidden', isNaN(gv) || gv > 3.5);
-        // Restore HR / BP alerts
-        const hrEl = getEl('hr_alert');
-        if(hrEl && p.circulation.hr) { const hv = parseInt(p.circulation.hr); if(hv < 40) { hrEl.textContent = '⚠️ Bradycardia'; hrEl.style.color='#dc2626'; hrEl.classList.remove('hidden'); } else if(hv > 150) { hrEl.textContent = '⚠️ Tachycardia'; hrEl.style.color='#dc2626'; hrEl.classList.remove('hidden'); } else if(hv > 100) { hrEl.textContent = '↑ Tachycardia'; hrEl.style.color='#d97706'; hrEl.classList.remove('hidden'); } }
-        const bpEl = getEl('bp_alert');
-        if(bpEl && p.circulation.bp) { const pts = p.circulation.bp.split('/'); if(pts.length === 2) { const sv = parseInt(pts[0]); if(sv < 90) { bpEl.textContent = '⚠️ Hypotension'; bpEl.style.color='#dc2626'; bpEl.classList.remove('hidden'); } else if(sv > 200) { bpEl.textContent = '⚠️ Hypertension'; bpEl.style.color='#dc2626'; bpEl.classList.remove('hidden'); } } }
-        const rrEl = getEl('rr_alert');
-        if(rrEl && p.breathing.rr) { const rv = parseInt(p.breathing.rr); if(rv < 8) { rrEl.textContent = '⚠️ Severe Bradypnoea'; rrEl.style.color='#dc2626'; rrEl.classList.remove('hidden'); } else if(rv <= 11) { rrEl.textContent = '↓ Bradypnoea'; rrEl.style.color='#d97706'; rrEl.classList.remove('hidden'); } else if(rv > 24) { rrEl.textContent = '⚠️ Severe Tachypnoea'; rrEl.style.color='#dc2626'; rrEl.classList.remove('hidden'); } else if(rv >= 21) { rrEl.textContent = '↑ Tachypnoea'; rrEl.style.color='#d97706'; rrEl.classList.remove('hidden'); } }
-        const satsEl = getEl('sats_alert');
-        if(satsEl && p.breathing.sats) { const sv2 = parseInt(p.breathing.sats); if(sv2 < 90) { satsEl.textContent = '⚠️ Severe Hypoxia'; satsEl.style.color='#dc2626'; satsEl.classList.remove('hidden'); } else if(sv2 <= 93) { satsEl.textContent = '↓ Hypoxia'; satsEl.style.color='#d97706'; satsEl.classList.remove('hidden'); } }
-        const tempEl = getEl('temp_alert');
-        if(tempEl && p.exposure.temp) { const tv = parseFloat(p.exposure.temp); if(tv < 35) { tempEl.textContent = '⚠️ Hypothermia'; tempEl.style.color='#dc2626'; tempEl.classList.remove('hidden'); } else if(tv < 36) { tempEl.textContent = '↓ Mild Hypothermia'; tempEl.style.color='#d97706'; tempEl.classList.remove('hidden'); } else if(tv >= 39) { tempEl.textContent = '⚠️ High Fever'; tempEl.style.color='#dc2626'; tempEl.classList.remove('hidden'); } else if(tv >= 38) { tempEl.textContent = '↑ Fever'; tempEl.style.color='#d97706'; tempEl.classList.remove('hidden'); } }
-
         setVal('exposure_temp', p.exposure.temp);
         setVal('exposure_notes', p.exposure.notes);
         setVal('exposure_treatmentGivenFree', p.exposure.treatmentGivenFree);
@@ -479,6 +532,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setCheck('ecg_done', p.ecg.done);
         setVal('ecg_findings', p.ecg.findings);
         if(p.ecg.time) { const btn = getEl('btn-ecg-now'); btn.classList.add('recorded'); btn.innerText = p.ecg.time; }
+        SS_AREAS.forEach(area => updateSsNormalBtn(area.id));
         // Restore neuro exam selects from saved data
         ['pul','sul','pur','sur','pll','sll','plr','slr'].forEach(k => {
             const el = getEl(`neuro_${k}`); if(el) el.value = p.neuroExam[k];
@@ -570,12 +624,27 @@ document.addEventListener('DOMContentLoaded', () => {
         setVal('signoff_name', p.signoff.name);
         setVal('signoff_signedBy', p.signoff.signedBy);
         setVal('signoff_date', p.signoff.date);
+
+        ['initial', 'secondary'].forEach(panel => {
+            const html = p._manualEdits && p._manualEdits[panel];
+            if(html) { getEl(`${panel}NoteOutput`).innerHTML = html; setEditedBanner(panel, true); }
+        });
     }
 
     // Helper: restore a boolean value onto a Y/N radio-pair by name
     function setCheck2Radio(name, boolVal) {
         const r = document.querySelector(`input[name="${name}"][value="${boolVal ? 'Y' : 'N'}"]`);
         if(r) r.checked = true;
+    }
+
+    function setEditedBanner(panel, show) {
+        const el = getEl(`${panel}NoteEditedBanner`);
+        if(el) el.classList.toggle('hidden', !show);
+    }
+
+    function updateSsNormalBtn(areaId) {
+        const btn = document.querySelector(`.ss-normal-btn[data-area="${areaId}"]`);
+        if(btn) btn.classList.toggle('active', !!(patientData.secondary[areaId] && patientData.secondary[areaId].normal));
     }
 
     function toggleAccessBtn(txtPart, active) {
@@ -608,7 +677,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (spec.isPreset) { const btn = document.querySelector(`[data-spec="${spec.name}"]`); if(btn) btn.classList.add('active'); }
             const div = document.createElement('div');
             div.className = 'spec-chip';
-            div.innerHTML = `${spec.name}<span class="time">@ ${spec.time}</span> <input type="text" class="spec-consultant-edit" placeholder="Consultant name" value="${spec.consultantName||''}" onchange="updateSpecialtyConsultant(${index}, this.value)">`;
+            div.innerHTML = `${esc(spec.name)}<span class="time">@ ${spec.time}</span> <input type="text" class="spec-consultant-edit" placeholder="Consultant name" value="${esc(spec.consultantName)}" onchange="updateSpecialtyConsultant(${index}, this.value)">`;
             const remBtn = document.createElement('button');
             remBtn.innerHTML = '&times;';
             remBtn.onclick = () => removeSpecialtyWithUndo(index);
@@ -693,7 +762,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <option value="Subclavian" ${line.location==='Subclavian'?'selected':''}>Subclavian</option>
                         <option value="Femoral" ${line.location==='Femoral'?'selected':''}>Femoral</option>
                     </select>
-                    <input type="text" class="flex-1 min-w-[8rem] px-2 py-1 text-sm border border-slate-300 rounded bg-white" placeholder="Exact site e.g. ACF, hand, forearm..." value="${line.locationDetail||''}" onchange="updateLine(${i}, 'locationDetail', this.value)">
+                    <input type="text" class="flex-1 min-w-[8rem] px-2 py-1 text-sm border border-slate-300 rounded bg-white" placeholder="Exact site e.g. ACF, hand, forearm..." value="${esc(line.locationDetail)}" onchange="updateLine(${i}, 'locationDetail', this.value)">
                     <button type="button" class="px-2 bg-red-100 text-red-600 font-bold rounded hover:bg-red-200 transition" onclick="removeLine(${i})">&times;</button>
                 </div>
             `;
@@ -724,32 +793,46 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // --- SERIAL OBSERVATIONS ---
+    function news2Html(o) {
+        const excluded = news2Exclusion();
+        if(excluded) return `<span class="text-xs font-bold text-slate-600">Not used: ${excluded}</span>`;
+        const news = calcNews2(o);
+        return news ? `<span class="news2-badge ${news.colorClass}">${news.total}${news.partial ? '*' : ''} ${news.band}</span>` : `<span class="text-slate-300 text-xs">\u2014</span>`;
+    }
     function renderObs() {
         const tbody = getEl('obsBody');
         tbody.innerHTML = '';
         patientData.obs.forEach((o, i) => {
             const tr = document.createElement('tr');
-            tr.className = 'border-b border-slate-200 bg-white';
-            const news = calcNews2(o);
-            const newsHtml = news ? `<span class="news2-badge ${news.colorClass}">${news.total}${news.partial ? '*' : ''} ${news.band}</span>` : `<span class="text-slate-300 text-xs">\u2014</span>`;
+            tr.className = `border-b border-slate-200 ${o.copiedFrom ? 'bg-yellow-50' : 'bg-white'}`;
             tr.innerHTML = `
-                <td class="p-2"><input type="time" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${o.time}" onchange="updateObs(${i}, 'time', this.value)"></td>
-                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${o.hr}" onchange="updateObs(${i}, 'hr', this.value)"></td>
-                <td class="p-2"><input type="text" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${o.bp}" onchange="updateObs(${i}, 'bp', this.value)"></td>
-                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${o.rr}" onchange="updateObs(${i}, 'rr', this.value)"></td>
-                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${o.spo2}" onchange="updateObs(${i}, 'spo2', this.value)"></td>
-                <td class="p-2 text-center"><label class="inline-flex items-center gap-1 text-xs font-bold text-slate-600 cursor-pointer"><input type="checkbox" ${o.onO2?'checked':''} onchange="updateObs(${i}, 'onO2', this.checked)">O2</label></td>
-                <td class="p-2"><input type="number" step="0.1" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${o.temp||''}" onchange="updateObs(${i}, 'temp', this.value)"></td>
-                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${o.gcs}" onchange="updateObs(${i}, 'gcs', this.value)"></td>
-                <td class="p-2"><input type="text" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" placeholder="L/R" value="${o.pupils||''}" onchange="updateObs(${i}, 'pupils', this.value)"></td>
-                <td class="p-2 text-center">${newsHtml}</td>
+                <td class="p-2"><input type="time" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.time)}" onchange="updateObs(${i}, 'time', this.value)"></td>
+                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.hr)}" onchange="updateObs(${i}, 'hr', this.value)"></td>
+                <td class="p-2"><input type="text" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.bp)}" onchange="updateObs(${i}, 'bp', this.value)"></td>
+                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.rr)}" onchange="updateObs(${i}, 'rr', this.value)"></td>
+                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.spo2)}" onchange="updateObs(${i}, 'spo2', this.value)"></td>
+                <td class="p-2"><select aria-label="Oxygen" class="min-w-[4rem] px-1 py-1 text-sm border border-slate-300 rounded bg-white" onchange="updateObs(${i}, 'onO2', this.value === '' ? '' : this.value === 'O2')"><option value="">?</option><option value="Air" ${o.onO2===false?'selected':''}>Air</option><option value="O2" ${o.onO2===true?'selected':''}>O2</option></select></td>
+                <td class="p-2"><input type="number" step="0.1" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.temp||'')}" onchange="updateObs(${i}, 'temp', this.value)"></td>
+                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.gcs)}" onchange="updateObs(${i}, 'gcs', this.value)"></td>
+                <td class="p-2"><input type="text" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" placeholder="L/R" value="${esc(o.pupils||'')}" onchange="updateObs(${i}, 'pupils', this.value)"></td>
+                <td class="p-2 text-center"><span id="news2_cell_${i}">${news2Html(o)}</span>${o.copiedFrom ? `<button type="button" class="confirm-obs-btn" onclick="confirmObs(${i})">Copied from ${esc(o.copiedFrom)}. Tap once checked</button>` : ''}</td>
                 <td class="p-2 text-center"><button class="text-red-500 hover:text-red-700 font-bold" onclick="removeObs(${i})">&times;</button></td>
             `;
             tbody.appendChild(tr);
         });
     }
 
-    window.updateObs = function(index, field, value) { patientData.obs[index][field] = value; renderObs(); updateNotes(); };
+    window.updateObs = function(index, field, value) {
+        patientData.obs[index][field] = value;
+        const cell = getEl(`news2_cell_${index}`);
+        if(cell) cell.innerHTML = news2Html(patientData.obs[index]);
+        updateNotes();
+    };
+    window.confirmObs = function(index) {
+        delete patientData.obs[index].copiedFrom;
+        renderObs();
+        updateNotes();
+    };
     window.removeObs = function(index) {
         const removed = patientData.obs[index];
         patientData.obs.splice(index, 1);
@@ -774,7 +857,7 @@ document.addEventListener('DOMContentLoaded', () => {
             bp: p.circulation.bp || '',
             rr: p.breathing.rr || '',
             spo2: p.breathing.sats || '',
-            onO2: !!(p.breathing.o2 && p.breathing.o2 !== 'Air'),
+            onO2: p.breathing.o2 === '' ? '' : p.breathing.o2 === 'O2',
             temp: p.exposure.temp || '',
             gcs: gcsTot,
             pupils: pupils
@@ -784,7 +867,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if(patientData.obs.length === 0) {
             patientData.obs.push(firstObsFromPrimarySurvey());
         } else {
-            patientData.obs.push({ time: getTime(), hr: '', bp: '', rr: '', spo2: '', onO2: false, temp: '', gcs: '', pupils: '' });
+            patientData.obs.push({ time: getTime(), hr: '', bp: '', rr: '', spo2: '', onO2: '', temp: '', gcs: '', pupils: '' });
         }
         renderObs();
         updateNotes();
@@ -796,7 +879,7 @@ document.addEventListener('DOMContentLoaded', () => {
             patientData.obs.push(firstObsFromPrimarySurvey());
         } else {
             const last = patientData.obs[patientData.obs.length - 1];
-            patientData.obs.push({ ...last, time: getTime() });
+            patientData.obs.push({ ...last, time: getTime(), copiedFrom: last.time || 'earlier row' });
         }
         renderObs();
         updateNotes();
@@ -841,12 +924,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         tagsHtml += `</div>`;
         
-        div.innerHTML = `<label class="block text-xs font-black text-slate-600 uppercase mb-1">${area.label}</label>${tagsHtml}<textarea id="ss_${area.id}" rows="1" class="w-full px-3 py-2 border border-slate-400 rounded text-sm font-medium overflow-hidden" style="resize:none;" placeholder="Additional details for ${area.label}..."></textarea>`;
+        div.innerHTML = `<div class="flex items-center justify-between mb-1"><label class="block text-xs font-black text-slate-600 uppercase">${area.label}</label><button type="button" class="ss-normal-btn" data-area="${area.id}" data-label="${area.label}" title="${area.normal}">Normal</button></div>${tagsHtml}<textarea id="ss_${area.id}" rows="1" class="w-full px-3 py-2 border border-slate-400 rounded text-sm font-medium overflow-hidden" style="resize:none;" placeholder="Additional details for ${area.label}..."></textarea>`;
         secContainer.appendChild(div);
         // Auto-expand textarea as user types
         const ssTextarea = getEl(`ss_${area.id}`);
         if(ssTextarea) ssTextarea.addEventListener('input', function() { this.style.height = 'auto'; this.style.height = this.scrollHeight + 'px'; });
-        if(!patientData.secondary[area.id]) patientData.secondary[area.id] = { tags: [], text: '' };
+        if(!patientData.secondary[area.id]) patientData.secondary[area.id] = { tags: [], text: '', normal: false };
     });
 
     const powerOpts = ['5/5', '4/5', '3/5', '2/5', '1/5', '0/5'];
@@ -854,16 +937,18 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.neuro-select').forEach(sel => {
         const isPower = sel.id.includes('neuro_p');
         const opts = isPower ? powerOpts : sensOpts;
+        sel.add(new Option(isPower ? 'Power: not assessed' : 'Sensation: not assessed', ''));
         opts.forEach(o => sel.add(new Option(isPower ? `Power ${o}` : o, o)));
-        sel.value = isPower ? '5/5' : 'Intact';
+        sel.value = '';
         sel.addEventListener('change', e => {
            patientData.neuroExam[sel.id.replace('neuro_', '')] = e.target.value;
            updateNotes();
         });
     });
-    document.querySelectorAll('input[name="disability_gcsE"]').forEach(r => r.addEventListener('change', e => { patientData.disability.gcsE = parseInt(e.target.value); updateNotes(); }));
-    document.querySelectorAll('input[name="disability_gcsV"]').forEach(r => r.addEventListener('change', e => { patientData.disability.gcsV = parseInt(e.target.value); updateNotes(); }));
-    document.querySelectorAll('input[name="disability_gcsM"]').forEach(r => r.addEventListener('change', e => { patientData.disability.gcsM = parseInt(e.target.value); updateNotes(); }));
+    const gcsValue = v => v === 'NT' ? 'NT' : parseInt(v); // NT = not testable (e.g. intubated, eyes swollen shut)
+    document.querySelectorAll('input[name="disability_gcsE"]').forEach(r => r.addEventListener('change', e => { patientData.disability.gcsE = gcsValue(e.target.value); updateNotes(); }));
+    document.querySelectorAll('input[name="disability_gcsV"]').forEach(r => r.addEventListener('change', e => { patientData.disability.gcsV = gcsValue(e.target.value); updateNotes(); }));
+    document.querySelectorAll('input[name="disability_gcsM"]').forEach(r => r.addEventListener('change', e => { patientData.disability.gcsM = gcsValue(e.target.value); updateNotes(); }));
 
     // --- QUICK-PHRASE CHIPS (Airway/Breathing/Exposure Treatment Given free text) ---
     function initPhraseButtons(containerId, inputId) {
@@ -901,8 +986,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const el = getEl('dept-clock-value');
         if(!el) return;
         if(!patientData.arrival.time) { el.textContent = '--:--'; return; }
-        const mins = minutesBetween(patientData.arrival.time, getTime());
-        if(mins === null || mins < 0) { el.textContent = '--:--'; return; }
+        let mins = minutesBetween(patientData.arrival.time, getTime());
+        if(mins === null) { el.textContent = '--:--'; return; }
+        if(mins < 0) mins += 1440;
         const h = Math.floor(mins / 60);
         const m = mins % 60;
         el.textContent = h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
@@ -923,10 +1009,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const p = patientData;
         // GCS total display always updates, regardless of obs history
         const gcsTotalEl = getEl('gcs_total');
-        const gcsTot = (parseInt(p.disability.gcsE) || 0) + (parseInt(p.disability.gcsV) || 0) + (parseInt(p.disability.gcsM) || 0);
+        const gcsTot = gcsTotal(p.disability);
         if(gcsTotalEl) {
-            gcsTotalEl.textContent = gcsTot;
-            gcsTotalEl.style.color = gcsTot <= 8 ? '#b91c1c' : (gcsTot <= 13 ? '#b45309' : '#1e293b');
+            gcsTotalEl.textContent = gcsTot === null ? '—' : gcsTot;
+            gcsTotalEl.style.color = gcsTot === null ? '#94a3b8' : (gcsTot <= 8 ? '#b91c1c' : (gcsTot <= 13 ? '#b45309' : '#1e293b'));
         }
         const lastObs = p.obs.length ? p.obs[p.obs.length - 1] : null;
         if(!lastObs) {
@@ -937,46 +1023,108 @@ document.addEventListener('DOMContentLoaded', () => {
         setTrendArrow('rr_trend', p.breathing.rr, lastObs.rr);
         setTrendArrow('sats_trend', p.breathing.sats, lastObs.spo2);
         setTrendArrow('temp_trend', p.exposure.temp, lastObs.temp);
-        setTrendArrow('gcs_trend', gcsTot, lastObs.gcs);
+        setTrendArrow('gcs_trend', gcsTot === null ? '' : gcsTot, lastObs.gcs);
         const bpSys = (p.circulation.bp || '').split('/')[0];
         const lastBpSys = (lastObs.bp || '').split('/')[0];
         setTrendArrow('bp_trend', bpSys, lastBpSys);
     }
 
+    // GCS total, or null unless all three components have been assessed
+    function gcsTotal(d) {
+        const parts = [d.gcsE, d.gcsV, d.gcsM].map(v => parseInt(v));
+        return parts.some(isNaN) ? null : parts[0] + parts[1] + parts[2];
+    }
+    // On-screen alerts beside the vital signs, always derived from the current record
+    function updateAlerts() {
+        const p = patientData;
+        const RED = '#b91c1c', AMBER = '#b45309';
+        const child = isUnder16();
+        const show = (id, hit) => {
+            const el = getEl(id);
+            el.classList.toggle('hidden', !hit);
+            el.textContent = hit ? hit[0] : '';
+            if(hit) el.style.color = hit[1];
+        };
+        const hr = parseFloat(p.circulation.hr), sys = parseInt((p.circulation.bp || '').split('/')[0]);
+        const rr = parseFloat(p.breathing.rr), sats = parseFloat(p.breathing.sats);
+        const temp = parseFloat(p.exposure.temp), glucose = parseFloat(p.disability.glucose);
+        // A comparison with NaN is false, so an empty field never raises an alert
+        show('hr_alert', child ? null : hr < 40 ? ['⚠️ Bradycardia', RED] : hr > 150 ? ['⚠️ Tachycardia', RED] : hr > 100 ? ['↑ Tachycardia', AMBER] : null);
+        show('bp_alert', child ? null : sys < 90 ? ['⚠️ Hypotension', RED] : sys > 200 ? ['⚠️ Hypertension', RED] : null);
+        show('rr_alert', child ? null : rr < 8 ? ['⚠️ Severe Bradypnoea', RED] : rr <= 11 ? ['↓ Bradypnoea', AMBER] : rr > 24 ? ['⚠️ Severe Tachypnoea', RED] : rr >= 21 ? ['↑ Tachypnoea', AMBER] : null);
+        show('sats_alert', sats < 90 ? ['⚠️ Severe Hypoxia', RED] : sats <= 93 ? ['↓ Hypoxia', AMBER] : null);
+        show('temp_alert', temp < 35 ? ['⚠️ Hypothermia', RED] : temp < 36 ? ['↓ Below 36°C', AMBER] : temp >= 39 ? ['⚠️ High Fever', RED] : temp >= 38 ? ['↑ Fever', AMBER] : null);
+        show('glucose_alert', glucose < 4.0 ? ['⚠️ Hypoglycaemia', RED] : null);
+        document.querySelectorAll('.child-notice').forEach(el => el.classList.toggle('hidden', !child));
+    }
+
+    // Two things to know before giving tranexamic acid: it may have been given already, and it may be too late
+    function updateTxaNotice() {
+        const p = patientData;
+        const msgs = [];
+        const ph = p.atmist.phDrugs.find(d => d.name === 'TXA');
+        const structured = p.atmist.txaBolusDose !== 'None' || !!p.atmist.txaBolusTime;
+        if(structured) msgs.push(`TXA already recorded pre-hospital${p.atmist.txaBolusTime ? ` @ ${p.atmist.txaBolusTime}` : ' (time not recorded)'}. Check the dose given before giving more.`);
+        else if(ph) msgs.push(`TXA already recorded pre-hospital${ph.time ? ` @ ${ph.time}` : ' (time not recorded)'}. Check the dose given before giving more.`);
+        const edGiven = p.circulation.txa && p.circulation.txa !== 'None';
+        const mins = minutesBetween(p.atmist.time, getTime());
+        if(!ph && !structured && !edGiven && mins !== null && mins > 180) msgs.push(`More than 3 hours since the recorded time of incident (${p.atmist.time}). NICE NG39: do not give TXA after 3 hours unless there is evidence of hyperfibrinolysis.`);
+        const el = getEl('txa_notice');
+        el.textContent = msgs.join(' ');
+        el.classList.toggle('hidden', !msgs.length);
+    }
+
     // --- NOTE GENERATION (RICH TEXT) ---
     function updateNotes() {
-        const p = patientData;
+        const p = escapedCopy(patientData);
+        updateAlerts();
+        updateTxaNotice();
         updateDeptClock();
         updateTrendArrows();
-        
+
         let calcHtml = "";
+        const calcDisplay = getEl('calc_results');
+        let calcShown = false;
         const bp = p.circulation.bp || "";
         const hr = parseInt(p.circulation.hr);
-        if(bp.includes('/')) {
-            const parts = bp.split('/');
-            const sys = parseInt(parts[0]);
-            const dia = parseInt(parts[1]);
-            if(!isNaN(sys) && !isNaN(dia)) {
+        const [sys, dia] = bp.split('/').map(v => parseInt(v));
+        if(sys > 0) {
+            const plain = [], shown = [];
+            if(!isNaN(dia)) {
                 const map = Math.round((sys + (2*dia))/3);
-                let siStr = "";
-                let siColour = '';
-                if(!isNaN(hr) && sys > 0) {
-                    const si = (hr/sys).toFixed(2);
-                    if(parseFloat(si) >= 1.0) siColour = 'color:#dc2626;font-weight:bold;';
-                    else if(parseFloat(si) >= 0.7) siColour = 'color:#d97706;font-weight:bold;';
-                    siStr = ` | <span style="${siColour}">SI: ${si}</span>`;
-                    calcHtml = ` (MAP ${map} | SI: ${si})`;
-                } else {
-                    calcHtml = ` (MAP ${map})`;
-                }
-                const calcDisplay = getEl('calc_results');
-                calcDisplay.innerHTML = `MAP: ${map} mmHg${siStr}`;
+                plain.push(`MAP ${map}`); shown.push(`MAP: ${map} mmHg`);
+            }
+            if(!isNaN(hr)) {
+                const si = (hr/sys).toFixed(2);
+                // The colour thresholds are for adults
+                const siColour = isUnder16() ? '' : parseFloat(si) >= 1.0 ? 'color:#dc2626;font-weight:bold;' : parseFloat(si) >= 0.7 ? 'color:#b45309;font-weight:bold;' : '';
+                plain.push(`SI: ${si}`); shown.push(`<span style="${siColour}">SI: ${si}</span>`);
+            }
+            if(shown.length) {
+                calcHtml = ` (${plain.join(' | ')})`;
+                calcDisplay.innerHTML = shown.join(' | ');
                 calcDisplay.classList.remove('hidden');
+                calcShown = true;
             }
         }
+        if(!calcShown) { calcDisplay.innerHTML = ''; calcDisplay.classList.add('hidden'); }
 
         // --- PRIMARY SURVEY HTML ---
         const noteTime = getTime();
+        const orNR = (v, suffix = '') => (v !== '' && v !== null && v !== undefined) ? `${v}${suffix}` : NR;
+        const gasLine = (v) => [['pH','ph',''],['pCO2','pco2',' kPa'],['pO2','po2',' kPa'],['HCO3','hco3',' mmol/L'],['BE','be',' mmol/L'],['Lac','lac',' mmol/L'],['Ca','ca',' mmol/L']]
+            .filter(([, k]) => v[k] !== '' && v[k] !== undefined).map(([l, k, unit]) => `${l} ${v[k]}${unit}`).join(' | ');
+        // L/R/Both = positive, None = explicitly negative, absent = not assessed
+        const findingsHtml = (findings, opts, label) => {
+            const positive = findings.filter(f => f.s !== 'None'), negative = findings.filter(f => f.s === 'None');
+            const unassessed = opts.filter(o => !findings.some(f => f.f === o));
+            if(unassessed.length === opts.length) return `   ${label}: ${NA}.<br>`;
+            let out = '';
+            if(positive.length) out += `   <b style="font-weight: bold;">${label}:</b> ${positive.map(f => `${f.f} (${f.s})`).join(', ')}.<br>`;
+            if(negative.length) out += `   <em>${label} — Negative:</em> No ${negative.map(f => f.f.toLowerCase()).join(', ')}.<br>`;
+            if(unassessed.length) out += `   <em>${label} — Not assessed:</em> ${unassessed.join(', ').toLowerCase()}.<br>`;
+            return out;
+        };
         let h = `<b style="font-weight: bold;">Major Trauma Assessment</b> <span style="font-size:0.85em;color:#64748b;">(Note generated: ${noteTime})</span><br>`;
         const tb = p.topbar;
         let tbParts = [];
@@ -1009,8 +1157,8 @@ document.addEventListener('DOMContentLoaded', () => {
         
         h += `<br><b style="font-weight: bold;">ATMIST</b><br>`;
         if (p.atmist.paramedicHandover) h += `Handover / History: ${p.atmist.paramedicHandover}<br>`;
-        h += `Age: ${p.atmist.age}${p.atmist.ageEst?' (Est)':''} | Time of Incident: ${p.atmist.time}<br>`;
-        h += `Mechanism: ${p.atmist.mech}<br>Injuries Suspected: ${p.atmist.inj}<br>Signs: ${p.atmist.signs}<br>`;
+        h += `Age: ${p.atmist.age ? `${p.atmist.age} years${p.atmist.ageEst ? ' (Est)' : ''}` : NR} | Time of Incident: ${orNR(p.atmist.time)}<br>`;
+        h += `Mechanism: ${orNR(p.atmist.mech)}<br>Injuries Suspected: ${orNR(p.atmist.inj)}<br>Signs: ${orNR(p.atmist.signs)}<br>`;
         
         let phInterventions = [...p.atmist.phTreatments];
         if(p.atmist.phTreatmentsFree) phInterventions.push(p.atmist.phTreatmentsFree);
@@ -1029,21 +1177,27 @@ document.addEventListener('DOMContentLoaded', () => {
         if(as.extrication) atSceneParts.push(`Extrication: ${as.extrication}${as.extricationTime ? ` (@ ${as.extricationTime})` : ''}`);
         if(atSceneParts.length) h += `At Scene: ${atSceneParts.join(', ')}<br>`;
 
-        if(p.atmist.txaBolusDose && p.atmist.txaBolusDose !== 'None') h += `TXA Bolus (Pre-Hosp): ${p.atmist.txaBolusDose}${p.atmist.txaBolusTime ? ` (@ ${p.atmist.txaBolusTime})` : ''}<br>`;
+        if(p.atmist.txaBolusDose !== 'None' || p.atmist.txaBolusTime) h += `TXA Bolus (Pre-Hosp): ${p.atmist.txaBolusDose === 'None' ? 'dose not recorded' : p.atmist.txaBolusDose}${p.atmist.txaBolusTime ? ` (@ ${p.atmist.txaBolusTime})` : ''}<br>`;
         if(p.atmist.txaInfusion) h += `TXA Infusion (Pre-Hosp): Yes${p.atmist.txaInfusionTime ? ` (@ ${p.atmist.txaInfusionTime})` : ''}<br>`;
 
         if(p.prehosp.notes) h+= `Pre-Hospital Notes: ${p.prehosp.notes}<br>`;
-        const allergyTxt = p.prehosp.history.a || 'NKDA';
-        const allergyStyle = p.prehosp.history.a ? 'color:#dc2626;font-weight:bold;' : '';
-        h += `AMPLE: <span style="${allergyStyle}">A: ${allergyTxt}</span> | M: ${p.prehosp.history.m} | P: ${p.prehosp.history.p} | L: ${p.prehosp.history.l} | E: ${p.prehosp.history.e}<br>`;
+        const hx = p.prehosp.history;
+        const allergyStyle = (hx.a && !/^\s*(nkda|nil|none|no known.*)\s*$/i.test(hx.a)) ? 'color:#dc2626;font-weight:bold;' : '';
+        h += `AMPLE: <span style="${allergyStyle}">A: ${orNR(hx.a)}</span> | M: ${orNR(hx.m)} | P: ${orNR(hx.p)} | L: ${orNR(hx.l)} | E: ${orNR(hx.e)}<br>`;
 
         h += `<br><b style="font-weight: bold;">PRIMARY SURVEY</b><br>`;
         
-        h += `<b style="font-weight: bold;">Airway:</b> ${p.airway.status}`;
-        if(p.airway.status === 'Patent' && p.airway.adjuncts.length > 0) h += " (Maintained with adjuncts)";
+        h += `<b style="font-weight: bold;">Airway:</b> ${p.airway.status || NA}`;
+        const realAdjuncts = p.airway.adjuncts.filter(a => a !== 'None');
+        if(p.airway.status === 'Patent' && realAdjuncts.length > 0) h += " (Maintained with adjuncts)";
         h += ". ";
-        if(p.airway.adjuncts.length) h += `Adjuncts: ${p.airway.adjuncts.join(', ')}. `;
-        if (p.airway.rsi) h += `<b style="font-weight: bold;">Pre-Hosp RSI:</b> Size ${p.airway.rsiData.size}, Length ${p.airway.rsiData.length}cm, Grade ${p.airway.rsiData.grade}, ETCO2 ${p.airway.rsiData.etco2}. Drugs: ${p.airway.rsiData.drugs}.${p.airway.rsiData.preGcs ? ` Pre-RSI GCS: ${p.airway.rsiData.preGcs}.` : ''}${p.airway.rsiData.time ? ` (@ ${p.airway.rsiData.time})` : ''} `;
+        if(realAdjuncts.length) h += `Adjuncts: ${realAdjuncts.join(', ')}. `;
+        else if(p.airway.adjuncts.includes('None')) h += `No adjuncts. `;
+        if (p.airway.rsi) {
+            const r = p.airway.rsiData;
+            const rsiParts = [r.size && `Size ${r.size}`, r.length && `Length ${r.length}cm`, r.grade && `Grade ${r.grade}`, r.etco2 && `ETCO2 ${r.etco2}`].filter(Boolean);
+            h += `<b style="font-weight: bold;">Pre-Hosp RSI:</b> ${rsiParts.length ? rsiParts.join(', ') : 'details not recorded'}.${r.drugs ? ` Drugs: ${r.drugs}.` : ''}${r.preGcs ? ` Pre-RSI GCS: ${r.preGcs}.` : ''}${r.time ? ` (@ ${r.time})` : ''} `;
+        }
         if(p.airway.phIntubation) h += `<b style="font-weight: bold;">Pre-Hosp Intubation (no RSI):</b> Yes.${p.airway.phIntubationGcs ? ` Pre-Intubation GCS: ${p.airway.phIntubationGcs}.` : ''} `;
         if(p.airway.collar || p.airway.blocks) h += `C-Spine: ${p.airway.collar?'Collar ':''}${p.airway.blocks?'Blocks':''}. `;
         if(p.airway.traumaMat) h += `Immobilised in trauma mat (ED). `;
@@ -1053,41 +1207,25 @@ document.addEventListener('DOMContentLoaded', () => {
         if(p.airway.treatmentGivenFree) airwayTx.push(p.airway.treatmentGivenFree);
         if(airwayTx.length) h += `   <b style="font-weight: bold;">Treatment Given:</b> ${airwayTx.join(', ')}.<br>`;
         
-        let o2 = p.breathing.o2 === 'Air' ? 'Air' : `Oxygen ${p.breathing.fio2}`;
-        h += `<b style="font-weight: bold;">Breathing:</b> RR ${p.breathing.rr} | Sats ${p.breathing.sats}% (${o2}).<br>`;
-        const positiveBFindings = p.breathing.findings.filter(f => f.s !== 'None');
-        const explicitlyNegativeB = p.breathing.findings.filter(f => f.s === 'None').map(f => f.f);
-        if(positiveBFindings.length) h += `   Findings: ${positiveBFindings.map(f=>`${f.f} (${f.s})`).join(', ')}.<br>`;
-        const assessedBNames = p.breathing.findings.map(f => f.f);
-        const unassessedB = BREATHING_OPTS.filter(opt => !assessedBNames.includes(opt));
-        const negB = [...explicitlyNegativeB, ...unassessedB];
-        if (negB.length > 0) {
-            const airEntryNormal = !assessedBNames.includes('Reduced Expansion') || explicitlyNegativeB.includes('Reduced Expansion');
-            h += `   <em>Negative Findings:</em> ${airEntryNormal ? "Air entry equal. " : ""}No ${negB.join(', ').toLowerCase()}. `;
-        }
-        if(p.breathing.notes) h += `${p.breathing.notes}`;
-        h += "<br>";
+        const o2 = p.breathing.o2 === 'Air' ? 'Air' : p.breathing.o2 === 'O2' ? `Oxygen${p.breathing.fio2 ? ' ' + p.breathing.fio2 : ''}` : 'O2 status not recorded';
+        h += `<b style="font-weight: bold;">Breathing:</b> RR ${orNR(p.breathing.rr)} | Sats ${orNR(p.breathing.sats, '%')} (${o2}).<br>`;
+        h += findingsHtml(p.breathing.findings, BREATHING_OPTS, 'Chest Findings');
+        if(p.breathing.notes) h += `   ${p.breathing.notes}<br>`;
         let breathingTx = p.breathing.treatmentGiven.map(t => `${t.name}${t.time ? ` (@ ${t.time})` : ''}`);
         if(p.breathing.treatmentGivenFree) breathingTx.push(p.breathing.treatmentGivenFree);
         if(breathingTx.length) h += `   <b style="font-weight: bold;">Treatment Given:</b> ${breathingTx.join(', ')}.<br>`;
         
-        h += `<b style="font-weight: bold;">Circulation:</b> HR ${p.circulation.hr} | BP ${p.circulation.bp}${calcHtml} | CRT ${p.circulation.crt}s.<br>`;
-        if(p.circulation.txa && p.circulation.txa !== 'None') h += `   <b style="font-weight: bold;">TXA Given:</b> ${p.circulation.txa} ${p.circulation.txaTime ? `(@ ${p.circulation.txaTime}${elapsedStr(p.arrival.time, p.circulation.txaTime)})` : ''}.<br>`;
+        h += `<b style="font-weight: bold;">Circulation:</b> HR ${orNR(p.circulation.hr)} | BP ${orNR(p.circulation.bp)}${calcHtml} | CRT ${orNR(p.circulation.crt, 's')}.<br>`;
+        if(p.circulation.txa !== 'None' || p.circulation.txaTime) h += `   <b style="font-weight: bold;">TXA Given:</b> ${p.circulation.txa === 'None' ? 'dose not recorded' : p.circulation.txa} ${p.circulation.txaTime ? `(@ ${p.circulation.txaTime}${elapsedStr(p.arrival.time, p.circulation.txaTime)})` : ''}.<br>`;
         
-        let validLines = p.circulation.lines.filter(l => l.type || l.location || l.locationDetail).map(l => {
+        let validLines = p.circulation.lines.filter(l => l.type || l.location || l.locationDetail || l.size).map(l => {
             const siteDetail = l.locationDetail ? `${l.location ? l.location + ' - ' : ''}${l.locationDetail}` : (l.location || '');
-            return `${l.type}${l.size ? ' ' + l.size : ''} (${siteDetail})`;
+            return `${l.type || 'Line (type not recorded)'}${l.size ? ' ' + l.size : ''}${siteDetail ? ` (${siteDetail})` : ''}`;
         });
         if(validLines.length) h += `   Access: ${validLines.join(', ')}.<br>`;
         
-        const positiveBodyFindings = p.circulation.bodyFindings.filter(f => f.s !== 'None');
-        const explicitlyNegativeBody = p.circulation.bodyFindings.filter(f => f.s === 'None').map(f => f.f);
-        if(positiveBodyFindings.length) h += `   <b style="font-weight: bold;">Injury/Bleeding Screen:</b> ${positiveBodyFindings.map(f=>`${f.f} (${f.s})`).join(', ')}.<br>`;
-        const assessedBodyNames = p.circulation.bodyFindings.map(f => f.f);
-        const unassessedBody = BODY_REGION_OPTS.filter(opt => !assessedBodyNames.includes(opt));
-        const negBody = [...explicitlyNegativeBody, ...unassessedBody];
-        if(negBody.length > 0) h += `   <em>Injury/Bleeding Screen — Negative:</em> No concerning findings in ${negBody.join(', ').toLowerCase()}.<br>`;
-        
+        h += findingsHtml(p.circulation.bodyFindings, BODY_REGION_OPTS, 'Injury/Bleeding Screen');
+
         let interventions = [];
         if(p.circulation.binder) interventions.push(`Pelvic Binder ${p.circulation.binderTime ? `(@ ${p.circulation.binderTime}${elapsedStr(p.arrival.time, p.circulation.binderTime)})` : ''}`);
         if(p.circulation.ktd) interventions.push(`KTD Splint ${p.circulation.ktdTime ? `(@ ${p.circulation.ktdTime}${elapsedStr(p.arrival.time, p.circulation.ktdTime)})` : ''}`);
@@ -1098,50 +1236,56 @@ document.addEventListener('DOMContentLoaded', () => {
         if(p.circulation.treatmentGivenFree) circTx.push(p.circulation.treatmentGivenFree);
         if(circTx.length) h += `   <b style="font-weight: bold;">Treatment Given:</b> ${circTx.join(', ')}.<br>`;
 
-        if(p.mhp.activated) {
-            h += `   <b style="font-weight: bold;">⚠️ MHP ACTIVATED</b> (${p.mhp.time || 'Time Not Set'}${elapsedStr(p.arrival.time, p.mhp.time)})<br>   Crystalloid: ${p.mhp.crystalloid || 0}ml.<br>`;
-            const bpLabels = { rbc: 'RBC', ffp: 'FFP', plt: 'Platelets', cryo: 'Cryo' };
-            const bpParts = [];
-            Object.keys(bpLabels).forEach(k => {
-                const arr = p.mhp.units[k] || [];
-                if(arr.length) bpParts.push(`${bpLabels[k]} x${arr.length} (@ ${arr.map(u=>u.time).join(', ')})`);
-            });
-            if(bpParts.length) h += `   <b style="font-weight: bold;">Blood Products:</b> ${bpParts.join(', ')}.<br>`;
-        }
+        if(p.mhp.activated) h += `   <b style="font-weight: bold;">⚠️ MHP ACTIVATED</b> (${p.mhp.time || 'Time Not Set'}${elapsedStr(p.arrival.time, p.mhp.time)})<br>`;
+        // Outside the MHP check on purpose: unticking ACTIVATED must not drop units already recorded
+        if(p.mhp.crystalloid) h += `   Crystalloid: ${p.mhp.crystalloid}ml.<br>`;
+        const bpParts = [];
+        Object.keys(BLOOD_LABELS).forEach(k => {
+            const arr = p.mhp.units[k] || [];
+            if(arr.length) bpParts.push(`${BLOOD_LABELS[k]} x${arr.length} (@ ${arr.map(u=>u.time).join(', ')})`);
+        });
+        if(bpParts.length) h += `   <b style="font-weight: bold;">Blood Products:</b> ${bpParts.join(', ')}.<br>`;
 
-        let gcsTot = parseInt(p.disability.gcsE) + parseInt(p.disability.gcsV) + parseInt(p.disability.gcsM);
-        h += `<b style="font-weight: bold;">Disability:</b> AVPU ${p.disability.avpu} | GCS ${gcsTot} (E${p.disability.gcsE} V${p.disability.gcsV} M${p.disability.gcsM}).<br>`;
+        const d = p.disability;
+        const gcsTot = gcsTotal(d);
+        const gcsParts = [d.gcsE, d.gcsV, d.gcsM];
+        const gcsText = `E${d.gcsE || '-'} V${d.gcsV || '-'} M${d.gcsM || '-'}`;
+        const gcsStr = gcsTot !== null ? `${gcsTot} (${gcsText})`
+            : gcsParts.every(v => v) ? `${gcsText} (NT = not testable, so no total)`
+            : gcsParts.some(v => v) ? `incomplete (${gcsText})` : NA;
+        h += `<b style="font-weight: bold;">Disability:</b> AVPU ${d.avpu || NA} | GCS ${gcsStr}.<br>`;
         const glucoseVal = parseFloat(p.disability.glucose);
-        const glucoseStr = p.disability.glucose ? `${p.disability.glucose} mmol/L${(!isNaN(glucoseVal) && glucoseVal <= 3.5) ? ' <b style="color:#dc2626">⚠️ HYPOGLYCAEMIA</b>' : ''}` : 'Not recorded';
-        h += `   Pupils: L ${p.disability.pupilL || '-'} | R ${p.disability.pupilR || '-'}. Blood Glucose: ${glucoseStr}.<br>`;
+        const glucoseStr = p.disability.glucose ? `${p.disability.glucose} mmol/L${(!isNaN(glucoseVal) && glucoseVal < 4.0) ? ' <b style="color:#dc2626">⚠️ HYPOGLYCAEMIA</b>' : ''}` : 'Not recorded';
+        h += `   Pupils: L ${p.disability.pupilL || NA} | R ${p.disability.pupilR || NA}. Blood Glucose: ${glucoseStr}.<br>`;
         if(p.disability.ma4l) h += `   Gross Motor: Moving all 4 limbs.<br>`;
         if(p.disability.headInjury) h += `   <b style="font-weight: bold;">⚠️ Head Injury Suspected</b><br>`;
         let disTx = p.disability.treatmentGiven.map(t => `${t.name}${t.time ? ` (@ ${t.time})` : ''}`);
         if(p.disability.treatmentGivenFree) disTx.push(p.disability.treatmentGivenFree);
         if(disTx.length) h += `   <b style="font-weight: bold;">Treatment Given:</b> ${disTx.join(', ')}.<br>`;
         
-        h += `<b style="font-weight: bold;">Exposure:</b> Temp ${p.exposure.temp}°C. ${p.exposure.notes}<br>`;
+        h += `<b style="font-weight: bold;">Exposure:</b> Temp ${orNR(p.exposure.temp, '°C')}. ${p.exposure.notes || `Examination: ${NA}.`}<br>`;
         let exposureTx = p.exposure.treatmentGiven.map(t => `${t.name}${t.time ? ` (@ ${t.time})` : ''}`);
         if(p.exposure.treatmentGivenFree) exposureTx.push(p.exposure.treatmentGivenFree);
         if(exposureTx.length) h += `   <b style="font-weight: bold;">Treatment Given:</b> ${exposureTx.join(', ')}.<br>`;
         
         if (p.obs.length > 0) {
             h += `<br><b style="font-weight: bold;">Serial Observations:</b><br>`;
+            if(news2Exclusion()) h += `NEWS2 not calculated (${news2Exclusion()}).<br>`;
             p.obs.forEach(o => {
-                let obsLine = `[${o.time}] HR ${o.hr} | BP ${o.bp} | RR ${o.rr} | SpO2 ${o.spo2}% (${o.onO2 ? 'O2' : 'Air'}) | Temp ${o.temp||'-'}\u00b0C | GCS ${o.gcs}`;
+                let obsLine = `[${o.time || '-'}] HR ${o.hr || '-'} | BP ${o.bp || '-'} | RR ${o.rr || '-'} | SpO2 ${o.spo2 ? o.spo2 + '%' : '-'} (${o.onO2 === true ? 'O2' : o.onO2 === false ? 'Air' : 'O2 status not recorded'}) | Temp ${o.temp ? o.temp + '\u00b0C' : '-'} | GCS ${o.gcs || '-'}`;
                 if(o.pupils) obsLine += ` | Pupils ${o.pupils}`;
-                const news = calcNews2(o);
+                const news = news2Exclusion() ? null : calcNews2(o);
                 if(news) obsLine += ` | <b style="font-weight:bold;">NEWS2: ${news.total}${news.partial ? ' (partial)' : ''} - ${news.band}</b>`;
+                if(o.copiedFrom) obsLine += ` | <b style="font-weight:bold;">Copied from ${o.copiedFrom}, not confirmed as re-measured</b>`;
                 h += obsLine + `<br>`;
             });
         }
 
         const v = p.investigations.vbg;
         h += `<br><b style="font-weight: bold;">Investigations & Plan:</b><br>`;
-        h += `${p.investigations.gasType}: pH ${v.ph} | pCO2 ${v.pco2} | pO2 ${v.po2} | HCO3 ${v.hco3} | BE ${v.be} | Lac ${v.lac} | Ca ${v.ca}`;
-        if(p.investigations.gasType === 'ABG' && v.abgFio2) h+= ` (FiO2: ${v.abgFio2}%)`;
-        h += `<br>`;
-        
+        const gas1 = gasLine(v);
+        if(gas1) h += `${p.investigations.gasType}: ${gas1}${p.investigations.gasType === 'ABG' && v.abgFio2 ? ` (FiO2: ${v.abgFio2}%)` : ''}<br>`;
+
         let efastTxt = [];
         if(p.investigations.efast.ruq) efastTxt.push(`RUQ ${p.investigations.efast.ruq}`);
         if(p.investigations.efast.luq) efastTxt.push(`LUQ ${p.investigations.efast.luq}`);
@@ -1163,29 +1307,28 @@ document.addEventListener('DOMContentLoaded', () => {
         if(inv.treatmentFluids) h += `Treatment — Fluids/Medications: ${inv.treatmentFluids}<br>`;
         if(inv.treatmentSplintage) h += `Treatment — Splintage/Other: ${inv.treatmentSplintage}<br>`;
 
-        h += `<b style="font-weight: bold;">Plan/Imaging:</b> ${p.investigations.imaging}<br>`;
+        if(p.investigations.imaging) h += `<b style="font-weight: bold;">Plan/Imaging:</b> ${p.investigations.imaging}<br>`;
         
-        if (p.checkpoints.primary.name || p.checkpoints.primary.agreed) {
-            h += `<br><b style="font-weight: bold;">Consultant/Reg Review (Primary):</b> Discussed with ${p.checkpoints.primary.name}. Plan Agreed: ${p.checkpoints.primary.agreed}. Signed: ${p.checkpoints.primary.time}${elapsedStr(p.arrival.time, p.checkpoints.primary.time)}<br>`;
+        if (p.checkpoints.primary.name || p.checkpoints.primary.agreed || p.checkpoints.primary.time) {
+            h += `<br><b style="font-weight: bold;">Consultant/Reg Review (Primary):</b> Discussed with ${orNR(p.checkpoints.primary.name)}. Plan Agreed: ${orNR(p.checkpoints.primary.agreed)}. Signed: ${orNR(p.checkpoints.primary.time)}${elapsedStr(p.arrival.time, p.checkpoints.primary.time)}<br>`;
         }
-        getEl('initialNoteOutput').innerHTML = h;
+        if(!patientData._manualEdits.initial) getEl('initialNoteOutput').innerHTML = h;
 
         // --- SECONDARY SURVEY HTML ---
         let s = `<b style="font-weight: bold;">Secondary Survey</b> <span style="font-size:0.85em;color:#64748b;">(Note generated: ${noteTime})</span><br>`;
         s += `<br>`;
         const vSec = p.investigations.vbgSec;
-        if(vSec.ph || vSec.lac) {
-            s += `<b style="font-weight: bold;">Repeat ${p.investigations.secGasType}:</b> pH ${vSec.ph} | pCO2 ${vSec.pco2} | pO2 ${vSec.po2} | HCO3 ${vSec.hco3} | BE ${vSec.be} | Lac ${vSec.lac} | Ca ${vSec.ca}<br><br>`;
-        }
-        
+        const gas2 = gasLine(vSec);
+        if(gas2) s += `<b style="font-weight: bold;">Repeat ${p.investigations.secGasType}:</b> ${gas2}<br><br>`;
+
         if(p.secondary.visualAcuity.left || p.secondary.visualAcuity.right) {
             s += `<b style="font-weight: bold;">Visual Acuity:</b> Left: ${p.secondary.visualAcuity.left || 'Not tested'}, Right: ${p.secondary.visualAcuity.right || 'Not tested'}.<br><br>`;
         }
 
         if(p.secondary.logroll.done || p.secondary.pr.done) {
             s += `<b style="font-weight: bold;">Log Roll & Pelvic Check:</b><br>`;
-            if(p.secondary.logroll.done) s += `Log roll performed. Findings: ${p.secondary.logroll.findings || 'No obvious step or tenderness'}.<br>`;
-            if(p.secondary.pr.done) s += `PR exam performed. Findings: ${p.secondary.pr.findings || 'Normal tone, no blood'}.<br>`;
+            if(p.secondary.logroll.done) s += `Log roll performed. Findings: ${p.secondary.logroll.findings || 'not recorded'}.<br>`;
+            if(p.secondary.pr.done) s += `PR exam performed. Findings: ${p.secondary.pr.findings || 'not recorded'}.<br>`;
             s += `<br>`;
         }
 
@@ -1197,23 +1340,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 
                 s += `<b style="font-weight: bold;">${area.label}:</b> `;
                 
-                if (!hasTags && !hasText) {
-                    s += area.normal ? `${area.normal}` : `No abnormalities detected.`;
-                } else {
-                    if (hasTags) s += `${data.tags.join(', ')}. `;
-                    if (hasText) s += `${data.text}`;
-                }
+                if (hasTags) s += `${data.tags.join(', ')}. `;
+                else if (data.normal) s += `${area.normal} `;
+                if (hasText) s += data.text;
+                if (!hasTags && !hasText && !data.normal) s += `${NA}.`;
                 s += `<br>`;
             }
         });
 
         const ne = p.neuroExam;
-        s += `<br><b style="font-weight: bold;">Neurological Examination:</b><br>`;
-        s += `Upper Limbs: L (Pow ${ne.pul}, Sen ${ne.sul}) | R (Pow ${ne.pur}, Sen ${ne.sur})<br>`;
-        s += `Lower Limbs: L (Pow ${ne.pll}, Sen ${ne.sll}) | R (Pow ${ne.plr}, Sen ${ne.slr})<br>`;
-        
-        if (p.checkpoints.secondary.name || p.checkpoints.secondary.agreed) {
-            s += `<br><b style="font-weight: bold;">Consultant/Reg Review (Secondary):</b> Discussed with ${p.checkpoints.secondary.name}. Plan Agreed: ${p.checkpoints.secondary.agreed}. Signed: ${p.checkpoints.secondary.time}${elapsedStr(p.arrival.time, p.checkpoints.secondary.time)}<br>`;
+        if(Object.values(ne).every(v => !v)) {
+            s += `<br><b style="font-weight: bold;">Neurological Examination:</b> ${NA}.<br>`;
+        } else {
+            const nv = (k) => ne[k] || 'not assessed';
+            s += `<br><b style="font-weight: bold;">Neurological Examination:</b><br>`;
+            s += `Upper Limbs: L (Pow ${nv('pul')}, Sen ${nv('sul')}) | R (Pow ${nv('pur')}, Sen ${nv('sur')})<br>`;
+            s += `Lower Limbs: L (Pow ${nv('pll')}, Sen ${nv('sll')}) | R (Pow ${nv('plr')}, Sen ${nv('slr')})<br>`;
+        }
+
+        if (p.checkpoints.secondary.name || p.checkpoints.secondary.agreed || p.checkpoints.secondary.time) {
+            s += `<br><b style="font-weight: bold;">Consultant/Reg Review (Secondary):</b> Discussed with ${orNR(p.checkpoints.secondary.name)}. Plan Agreed: ${orNR(p.checkpoints.secondary.agreed)}. Signed: ${orNR(p.checkpoints.secondary.time)}${elapsedStr(p.arrival.time, p.checkpoints.secondary.time)}<br>`;
         }
 
         s += `<br><b style="font-weight: bold;">Definitive Care Plan</b><br>`;
@@ -1225,7 +1371,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if(p.definitive.mtsAdmission) s += `<b style="font-weight: bold;">Admission under Major Trauma Service:</b> ${p.definitive.mtsAdmission}<br>`;
         
         s += `<br><b style="font-weight: bold;">Problem List</b><br>${p.problemList.replace(/\n/g, '<br>')}`;
-        getEl('secondaryNoteOutput').innerHTML = s;
+        if(!patientData._manualEdits.secondary) getEl('secondaryNoteOutput').innerHTML = s;
         
         saveState();
     }
@@ -1341,9 +1487,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.querySelectorAll('.time-btn').forEach(btn => btn.addEventListener('click', e => {
         const type = e.target.dataset.for;
+        let stamp = getTime();
+        // A stray second tap must never overwrite the time something was done: offer to correct it instead
+        if(e.target.classList.contains('recorded')) {
+            const typed = (prompt('Time already recorded. To correct it, type the time as HH:MM.', e.target.innerText.trim()) || '').trim();
+            if(!/^([01]?\d|2[0-3]):[0-5]\d$/.test(typed)) return;
+            stamp = typed.padStart(5, '0');
+        }
         const checkpoint = e.target.dataset.checkpoint;
         if (checkpoint) {
-            const time = getTime();
+            const time = stamp;
             patientData.checkpoints[checkpoint].time = time;
             e.target.innerText = time;
             e.target.classList.add('recorded');
@@ -1353,83 +1506,84 @@ document.addEventListener('DOMContentLoaded', () => {
         if(type === 'Binder' || type === 'KTD' || type === 'Tourniquet') {
             const prop = type.toLowerCase();
             const current = patientData.circulation[prop];
-            if(!current) { patientData.circulation[prop] = true; patientData.circulation[`${prop}Time`] = getTime(); } 
-            else { patientData.circulation[`${prop}Time`] = getTime(); }
+            if(!current) { patientData.circulation[prop] = true; patientData.circulation[`${prop}Time`] = stamp; } 
+            else { patientData.circulation[`${prop}Time`] = stamp; }
             toggleAccessBtn(type, true);
+            updateTimeBtn(type, true, patientData.circulation[`${prop}Time`]);
         } else if (e.target.id === 'btn-txa-now') {
-            const t = getTime();
+            const t = stamp;
             patientData.circulation.txaTime = t;
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (e.target.id === 'btn-ecg-now') {
-            const t = getTime();
+            const t = stamp;
             patientData.ecg.time = t;
             patientData.ecg.done = true;
             getEl('ecg_done').checked = true;
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'Entrapment') {
-            const t = getTime();
+            const t = stamp;
             patientData.atmist.atScene.entrapmentTime = t;
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'Extrication') {
-            const t = getTime();
+            const t = stamp;
             patientData.atmist.atScene.extricationTime = t;
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'RSI') {
-            const t = getTime();
+            const t = stamp;
             patientData.airway.rsiData.time = t;
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'TxaBolus') {
-            const t = getTime();
+            const t = stamp;
             patientData.atmist.txaBolusTime = t;
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'TxaInfusion') {
-            const t = getTime();
+            const t = stamp;
             patientData.atmist.txaInfusionTime = t;
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'EfastCompleted') {
-            const t = getTime();
+            const t = stamp;
             patientData.investigations.efastTime = t;
             patientData.investigations.efastCompleted = true;
             setCheck2Radio('efastCompleted', true);
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'Rotem') {
-            const t = getTime();
+            const t = stamp;
             patientData.investigations.rotemTime = t;
             patientData.investigations.rotem = true;
             setCheck2Radio('rotem', true);
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'CtTrauma') {
-            const t = getTime();
+            const t = stamp;
             patientData.investigations.ctTraumaTime = t;
             patientData.investigations.ctTrauma = true;
             setCheck2Radio('ctTrauma', true);
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'CtHotReport') {
-            const t = getTime();
+            const t = stamp;
             patientData.investigations.ctHotReportTime = t;
             patientData.investigations.ctHotReport = true;
             setCheck2Radio('ctHotReport', true);
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'EdIntubation') {
-            const t = getTime();
+            const t = stamp;
             patientData.investigations.edIntubationTime = t;
             patientData.investigations.edIntubation = true;
             setCheck2Radio('edIntubation', true);
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'ChestDrain') {
-            const t = getTime();
+            const t = stamp;
             patientData.investigations.chestDrainTime = t;
             patientData.investigations.chestDrain = true;
             setCheck2Radio('chestDrain', true);
@@ -1484,6 +1638,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if(!wasThisActive) {
                 patientData.circulation.bodyFindings.push({f, s});
                 e.target.classList.add('active');
+                // "Set Normal" text must not sit in the note beside an injury found afterwards
+                if(s !== 'None' && patientData.circulation.notes.includes(CANNED_CIRC)) {
+                    patientData.circulation.notes = patientData.circulation.notes.replace(CANNED_CIRC, '').trim();
+                    getEl('circ_notes').value = patientData.circulation.notes;
+                }
             }
             updateNotes();
         }
@@ -1594,6 +1753,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const noneBtn = btnsContainer.querySelector('.treat-btn-none');
         if(noneBtn) {
             noneBtn.addEventListener('click', () => {
+                const removed = getArray().slice();
+                if(removed.length) showUndoToast(`Cleared ${removed.length} treatment${removed.length === 1 ? '' : 's'}`, () => {
+                    getArray().push(...removed);
+                    removed.forEach(t => { const b = btnsContainer.querySelector(`.treat-btn[data-tx="${t.name}"]`); if(b) b.classList.add('active'); });
+                    const fEl = freeTextId && getEl(freeTextId);
+                    if(fEl && fEl.value === 'None') { fEl.value = ''; fEl.dispatchEvent(new Event('input', { bubbles: true })); }
+                    renderTreatmentList(listContainerId);
+                    updateNotes();
+                });
                 btnsContainer.querySelectorAll('.treat-btn').forEach(b => b.classList.remove('active'));
                 getArray().length = 0;
                 if(freeTextId) {
@@ -1698,6 +1866,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if(isActive && !patientData.circulation.tourniquetTime) patientData.circulation.tourniquetTime = getTime();
             if(!isActive) patientData.circulation.tourniquetTime = '';
         }
+        ['Binder', 'KTD', 'Tourniquet'].forEach(t => updateTimeBtn(t, patientData.circulation[t.toLowerCase()], patientData.circulation[`${t.toLowerCase()}Time`]));
         updateNotes();
     }));
 
@@ -1763,59 +1932,23 @@ document.addEventListener('DOMContentLoaded', () => {
     bind('airway_treatmentGivenFree', patientData.airway, 'treatmentGivenFree');
     
     bind('breathing_rr', patientData.breathing, 'rr');
-    getEl('breathing_rr').addEventListener('input', e => {
-        const v = parseInt(e.target.value);
-        const el = getEl('rr_alert');
-        if(!el) return;
-        if(isNaN(v) || e.target.value === '') { el.classList.add('hidden'); return; }
-        if(v < 8) { el.textContent = '⚠️ Severe Bradypnoea'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else if(v <= 11) { el.textContent = '↓ Bradypnoea'; el.style.color = '#d97706'; el.classList.remove('hidden'); }
-        else if(v > 24) { el.textContent = '⚠️ Severe Tachypnoea'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else if(v >= 21) { el.textContent = '↑ Tachypnoea'; el.style.color = '#d97706'; el.classList.remove('hidden'); }
-        else { el.classList.add('hidden'); }
-    });
     bind('breathing_sats', patientData.breathing, 'sats');
-    getEl('breathing_sats').addEventListener('input', e => {
-        const v = parseInt(e.target.value);
-        const el = getEl('sats_alert');
-        if(!el) return;
-        if(isNaN(v) || e.target.value === '') { el.classList.add('hidden'); return; }
-        if(v < 90) { el.textContent = '⚠️ Severe Hypoxia'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else if(v <= 93) { el.textContent = '↓ Hypoxia'; el.style.color = '#d97706'; el.classList.remove('hidden'); }
-        else { el.classList.add('hidden'); }
-    });
     bind('breathing_fio2', patientData.breathing, 'fio2');
     bind('breathing_notes', patientData.breathing, 'notes');
     bind('breathing_treatmentGivenFree', patientData.breathing, 'treatmentGivenFree');
     
     bind('circ_hr', patientData.circulation, 'hr');
-    getEl('circ_hr').addEventListener('input', e => {
-        const v = parseInt(e.target.value);
-        const el = getEl('hr_alert');
-        if(!el) return;
-        if(isNaN(v) || e.target.value === '') { el.classList.add('hidden'); return; }
-        if(v < 40) { el.textContent = '⚠️ Bradycardia'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else if(v > 150) { el.textContent = '⚠️ Tachycardia'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else if(v > 100) { el.textContent = '↑ Tachycardia'; el.style.color = '#d97706'; el.classList.remove('hidden'); }
-        else { el.classList.add('hidden'); }
-    });
     bind('circ_bp', patientData.circulation, 'bp');
-    getEl('circ_bp').addEventListener('input', e => {
-        const parts = e.target.value.split('/');
-        const el = getEl('bp_alert');
-        if(!el) return;
-        if(parts.length !== 2) { el.classList.add('hidden'); return; }
-        const sys = parseInt(parts[0]);
-        if(isNaN(sys)) { el.classList.add('hidden'); return; }
-        if(sys < 90) { el.textContent = '⚠️ Hypotension'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else if(sys > 200) { el.textContent = '⚠️ Hypertension'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else { el.classList.add('hidden'); }
-    });
     bind('circ_capRefill', patientData.circulation, 'crt');
     bind('circ_notes', patientData.circulation, 'notes');
     bind('circ_treatmentGivenFree', patientData.circulation, 'treatmentGivenFree');
     document.querySelectorAll('input[name="txaGiven"]').forEach(r => r.addEventListener('change', e => { 
         patientData.circulation.txa = e.target.value; 
+        if(e.target.value === 'None') { // a cancelled dose must not lend its time to a later one
+            patientData.circulation.txaTime = '';
+            getEl('btn-txa-now').classList.remove('recorded');
+            getEl('btn-txa-now').innerText = '🕒 Now';
+        }
         if(e.target.value !== 'None' && !patientData.circulation.txaTime) {
             const t = getTime();
             patientData.circulation.txaTime = t;
@@ -1845,26 +1978,10 @@ document.addEventListener('DOMContentLoaded', () => {
     bind('disability_pupil_left', patientData.disability, 'pupilL');
     bind('disability_pupil_right', patientData.disability, 'pupilR');
     bind('disability_glucose', patientData.disability, 'glucose');
-    getEl('disability_glucose').addEventListener('input', e => {
-        const v = parseFloat(e.target.value);
-        const alert = getEl('glucose_alert');
-        if(alert) alert.classList.toggle('hidden', isNaN(v) || v > 3.5);
-    });
     bindCheck('disability_ma4l', patientData.disability, 'ma4l');
     bind('disability_treatmentGivenFree', patientData.disability, 'treatmentGivenFree');
     
     bind('exposure_temp', patientData.exposure, 'temp');
-    getEl('exposure_temp').addEventListener('input', e => {
-        const v = parseFloat(e.target.value);
-        const el = getEl('temp_alert');
-        if(!el) return;
-        if(isNaN(v) || e.target.value === '') { el.classList.add('hidden'); return; }
-        if(v < 35) { el.textContent = '⚠️ Hypothermia'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else if(v < 36) { el.textContent = '↓ Mild Hypothermia'; el.style.color = '#d97706'; el.classList.remove('hidden'); }
-        else if(v >= 39) { el.textContent = '⚠️ High Fever'; el.style.color = '#dc2626'; el.classList.remove('hidden'); }
-        else if(v >= 38) { el.textContent = '↑ Fever'; el.style.color = '#d97706'; el.classList.remove('hidden'); }
-        else { el.classList.add('hidden'); }
-    });
     bind('exposure_notes', patientData.exposure, 'notes');
     bind('exposure_treatmentGivenFree', patientData.exposure, 'treatmentGivenFree');
     
@@ -1956,6 +2073,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // TXA Bolus / Infusion (pre-hospital structured box)
     document.querySelectorAll('input[name="txaBolusDose"]').forEach(r => r.addEventListener('change', e => {
         patientData.atmist.txaBolusDose = e.target.value;
+        if(e.target.value === 'None') { patientData.atmist.txaBolusTime = ''; updateTimeBtn('TxaBolus', false); }
         if(e.target.value !== 'None' && !patientData.atmist.txaBolusTime) {
             const t = getTime();
             patientData.atmist.txaBolusTime = t;
@@ -2026,155 +2144,227 @@ document.addEventListener('DOMContentLoaded', () => {
             const areaId = e.target.dataset.area;
             if (e.target.classList.contains('tag-checkbox') && areaId) {
             const tag = e.target.value;
-            if (e.target.checked) patientData.secondary[areaId].tags.push(tag);
+            if (e.target.checked) {
+                patientData.secondary[areaId].tags.push(tag);
+                patientData.secondary[areaId].normal = false; // an abnormal finding replaces "Normal"
+                updateSsNormalBtn(areaId);
+            }
             else patientData.secondary[areaId].tags = patientData.secondary[areaId].tags.filter(t => t !== tag);
             updateNotes();
             }
     });
 
+    // Tapping the selected option again clears it, so a mis-tap can go back to "not assessed"
+    const CLEARABLE = {
+        airwayStatus: [() => patientData.airway, 'status'], breathing_o2: [() => patientData.breathing, 'o2'],
+        disability_avpu: [() => patientData.disability, 'avpu'], disability_gcsE: [() => patientData.disability, 'gcsE'],
+        disability_gcsV: [() => patientData.disability, 'gcsV'], disability_gcsM: [() => patientData.disability, 'gcsM'],
+        cp_primary_agreed: [() => patientData.checkpoints.primary, 'agreed'], cp_secondary_agreed: [() => patientData.checkpoints.secondary, 'agreed']
+    };
+    Object.entries(CLEARABLE).forEach(([name, [obj, key]]) => document.querySelectorAll(`input[name="${name}"]`).forEach(radio => {
+        // The record still holds the old value when a click lands on the option that was already selected;
+        // "change" only fires (and updates the record) for a different option, and it fires after "click"
+        radio.addEventListener('click', () => {
+            if(String(obj()[key]) !== radio.value) return;
+            radio.checked = false;
+            obj()[key] = '';
+            if(name === 'breathing_o2') getEl('fio2_container').classList.add('hidden');
+            updateNotes();
+        });
+    }));
+
     getEl('resetData').addEventListener('click', () => {
         if(confirm('Reset form? All data will be lost.')) {
-            localStorage.removeItem('wmebem_trauma_data');
-            location.reload();
+            clearRecordAndReload();
         }
     });
 
     // Quick Action Listeners
+    // "Set Normal" only records normal examination findings. It never removes treatments, interventions,
+    // oxygen, C-spine immobilisation or measured values, and asks before overwriting any abnormal finding.
     getEl('btnNormalAirway').addEventListener('click', () => {
-        const hasExistingAirway = patientData.airway.adjuncts.some(a => a !== 'None') || patientData.airway.collar || patientData.airway.blocks;
-        if(hasExistingAirway && !confirm('This will clear existing airway adjunct/C-spine entries. Continue?')) return;
-        patientData.airway.status = 'Patent';
-        patientData.airway.adjuncts = ['None'];
-        patientData.airway.collar = false;
-        patientData.airway.blocks = false;
+        const a = patientData.airway;
+        const hasExisting = (a.status && a.status !== 'Patent') || a.adjuncts.some(x => x !== 'None');
+        if(hasExisting && !confirm('This will set the airway to Patent with no adjuncts, replacing the current airway status/adjuncts. Continue?')) return;
+        a.status = 'Patent';
+        a.adjuncts = ['None'];
         document.querySelector('input[name="airwayStatus"][value="Patent"]').checked = true;
-        document.querySelectorAll('[data-adj]').forEach(b => b.classList.remove('active'));
-        const noneBtn = document.querySelector('[data-adj="None"]');
-        if(noneBtn) noneBtn.classList.add('active');
-        getEl('cspine_collar').checked = false;
-        getEl('cspine_blocks').checked = false;
-        patientData.airway.treatmentGiven = [];
-        patientData.airway.treatmentGivenFree = '';
-        getEl('airway_treatmentGivenFree').value = '';
-        document.querySelectorAll('#airway_treatment_btns .treat-btn').forEach(b => b.classList.remove('active'));
-        renderTreatmentList('airway_treatment_list');
+        document.querySelectorAll('[data-adj]').forEach(b => b.classList.toggle('active', b.dataset.adj === 'None'));
         updateNotes();
     });
 
     getEl('btnNormalBreathing').addEventListener('click', () => {
-        const hasExistingBreathing = patientData.breathing.findings.some(f => f.s && f.s !== 'None');
-        if(hasExistingBreathing && !confirm('This will clear existing breathing findings. Continue?')) return;
+        const hasExisting = patientData.breathing.findings.some(f => f.s && f.s !== 'None');
+        if(hasExisting && !confirm('This will clear the positive chest findings already recorded. Continue?')) return;
         patientData.breathing.findings = BREATHING_OPTS.map(opt => ({ f: opt, s: 'None' }));
-        patientData.breathing.o2 = 'Air';
-        document.querySelectorAll('#breathing_findings .lr-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('#breathing_findings .lr-btn[data-s="None"]').forEach(b => b.classList.add('active'));
-        const airRadio = document.querySelector('input[name="breathing_o2"][value="Air"]');
-        if(airRadio) airRadio.checked = true;
-        getEl('fio2_container').classList.add('hidden');
-        patientData.breathing.treatmentGiven = [];
-        patientData.breathing.treatmentGivenFree = '';
-        getEl('breathing_treatmentGivenFree').value = '';
-        document.querySelectorAll('#breathing_treatment_btns .treat-btn').forEach(b => b.classList.remove('active'));
-        renderTreatmentList('breathing_treatment_list');
+        document.querySelectorAll('#breathing_findings .lr-btn').forEach(b => b.classList.toggle('active', b.dataset.s === 'None'));
         updateNotes();
     });
 
+    // Appends a canned normal statement to a notes field rather than overwriting what is already there
+    function appendCanned(obj, key, elId, canned) {
+        const cur = (obj[key] || '').trim();
+        if(cur.includes(canned)) return;
+        obj[key] = cur ? `${cur}\n${canned}` : canned;
+        getEl(elId).value = obj[key];
+    }
+
     getEl('btnNormalCirc').addEventListener('click', () => {
-        const cannedCircNotes = "No external bleeding, abdomen SNT, pelvis symmetrical and appears stable, no long bone deformity.";
-        const hasExistingCirc = (patientData.circulation.notes && patientData.circulation.notes !== cannedCircNotes) ||
-            patientData.circulation.bodyFindings.some(f => f.s && f.s !== 'None') ||
-            patientData.circulation.binder || patientData.circulation.ktd || patientData.circulation.tourniquet ||
-            (patientData.circulation.txa && patientData.circulation.txa !== 'None');
-        if(hasExistingCirc && !confirm('This will clear existing circulation findings/interventions. Continue?')) return;
-        patientData.circulation.txa = 'None';
-        patientData.circulation.txaTime = '';
+        const hasExisting = patientData.circulation.bodyFindings.some(f => f.s && f.s !== 'None');
+        if(hasExisting && !confirm('This will clear the positive injury/bleeding findings already recorded. Continue?')) return;
         patientData.circulation.bodyFindings = BODY_REGION_OPTS.map(opt => ({ f: opt, s: 'None' }));
-        patientData.circulation.binder = false;
-        patientData.circulation.ktd = false;
-        patientData.circulation.tourniquet = false;
-        
-        document.querySelector('input[name="txaGiven"][value="None"]').checked = true;
-        document.querySelectorAll('#circ_body_findings .lr-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('#circ_body_findings .lr-btn[data-s="None"]').forEach(b => b.classList.add('active'));
-        
-        patientData.circulation.binderTime = '';
-        patientData.circulation.ktdTime = '';
-        patientData.circulation.tourniquetTime = '';
-        toggleAccessBtn('Binder', false);
-        toggleAccessBtn('KTD', false);
-        toggleAccessBtn('Tourniquet', false);
-        updateTimeBtn('Binder', false);
-        updateTimeBtn('KTD', false);
-        updateTimeBtn('Tourniquet', false);
-        
-        const txaBtn = getEl('btn-txa-now');
-        txaBtn.classList.remove('recorded');
-        txaBtn.innerText = '🕒 Now';
-
-        patientData.circulation.notes = "No external bleeding, abdomen SNT, pelvis symmetrical and appears stable, no long bone deformity.";
-        getEl('circ_notes').value = patientData.circulation.notes;
-
-        patientData.circulation.treatmentGiven = [];
-        patientData.circulation.treatmentGivenFree = '';
-        getEl('circ_treatmentGivenFree').value = '';
-        document.querySelectorAll('#circ_treatment_btns .treat-btn').forEach(b => b.classList.remove('active'));
-        renderTreatmentList('circ_treatment_list');
-
+        document.querySelectorAll('#circ_body_findings .lr-btn').forEach(b => b.classList.toggle('active', b.dataset.s === 'None'));
+        appendCanned(patientData.circulation, 'notes', 'circ_notes', CANNED_CIRC);
         updateNotes();
     });
 
     getEl('btnNormalDisability').addEventListener('click', () => {
-        const hasExistingDisability = patientData.disability.avpu !== 'Alert' ||
-            patientData.disability.gcsE !== 4 || patientData.disability.gcsV !== 5 || patientData.disability.gcsM !== 6 ||
-            patientData.disability.headInjury ||
-            (patientData.disability.pupilL && patientData.disability.pupilL !== '3mm') ||
-            (patientData.disability.pupilR && patientData.disability.pupilR !== '3mm');
-        if(hasExistingDisability && !confirm('This will clear existing disability findings. Continue?')) return;
-        patientData.disability.avpu = 'Alert';
-        patientData.disability.gcsE = 4;
-        patientData.disability.gcsV = 5;
-        patientData.disability.gcsM = 6;
-        patientData.disability.headInjury = false;
-        patientData.disability.pupilL = '3mm';
-        patientData.disability.pupilR = '3mm';
-        patientData.disability.glucose = '';
-        patientData.disability.ma4l = true;
-
+        const d = patientData.disability;
+        const NORMAL_PUPIL = 'Equal & reactive';
+        const hasExisting = (d.avpu && d.avpu !== 'Alert') ||
+            (d.gcsE !== '' && d.gcsE !== 4) || (d.gcsV !== '' && d.gcsV !== 5) || (d.gcsM !== '' && d.gcsM !== 6) ||
+            (d.pupilL && d.pupilL !== NORMAL_PUPIL) || (d.pupilR && d.pupilR !== NORMAL_PUPIL);
+        if(hasExisting && !confirm('This will replace the AVPU/GCS/pupil findings already recorded with normal values. Continue?')) return;
+        d.avpu = 'Alert';
+        d.gcsE = 4; d.gcsV = 5; d.gcsM = 6;
+        d.pupilL = NORMAL_PUPIL;
+        d.pupilR = NORMAL_PUPIL;
+        d.ma4l = true;
         const avpuR = document.querySelector('input[name="disability_avpu"][value="Alert"]');
         if(avpuR) avpuR.checked = true;
         { const r = document.querySelector('input[name="disability_gcsE"][value="4"]'); if(r) r.checked = true; }
         { const r = document.querySelector('input[name="disability_gcsV"][value="5"]'); if(r) r.checked = true; }
         { const r = document.querySelector('input[name="disability_gcsM"][value="6"]'); if(r) r.checked = true; }
-        getEl('headInjury').checked = false;
-        getEl('disability_pupil_left').value = '3mm';
-        getEl('disability_pupil_right').value = '3mm';
-        getEl('disability_glucose').value = '';
+        getEl('disability_pupil_left').value = NORMAL_PUPIL;
+        getEl('disability_pupil_right').value = NORMAL_PUPIL;
         getEl('disability_ma4l').checked = true;
-
-        patientData.disability.treatmentGiven = [];
-        patientData.disability.treatmentGivenFree = '';
-        getEl('disability_treatmentGivenFree').value = '';
-        document.querySelectorAll('#disability_treatment_btns .treat-btn').forEach(b => b.classList.remove('active'));
-        renderTreatmentList('disability_treatment_list');
-
         updateNotes();
     });
 
     getEl('btnNormalExposure').addEventListener('click', () => {
-        const cannedExpNotes = 'Fully exposed. No rashes, skin wounds or bruising not already documented. Skin warm and dry.';
-        const hasExistingExposure = patientData.exposure.notes && patientData.exposure.notes !== cannedExpNotes;
-        if(hasExistingExposure && !confirm('This will clear existing exposure findings. Continue?')) return;
-        patientData.exposure.notes = 'Fully exposed. No rashes, skin wounds or bruising not already documented. Skin warm and dry.';
-        getEl('exposure_notes').value = patientData.exposure.notes;
-        patientData.exposure.treatmentGiven = [];
-        patientData.exposure.treatmentGivenFree = '';
-        getEl('exposure_treatmentGivenFree').value = '';
-        document.querySelectorAll('#exposure_treatment_btns .treat-btn').forEach(b => b.classList.remove('active'));
-        renderTreatmentList('exposure_treatment_list');
+        appendCanned(patientData.exposure, 'notes', 'exposure_notes', 'Fully exposed. No rashes, skin wounds or bruising not already documented. Skin warm and dry.');
         updateNotes();
     });
 
+    getEl('btnNKDA').addEventListener('click', () => {
+        const el = getEl('history_a');
+        if(el.value.trim() && !/^\s*nkda\s*$/i.test(el.value) && !confirm(`Replace the recorded allergies ("${el.value}") with NKDA?`)) return;
+        el.value = 'NKDA';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    getEl('btnNeuroNormal').addEventListener('click', () => {
+        const ne = patientData.neuroExam;
+        const abnormal = Object.keys(ne).some(k => ne[k] && ne[k] !== '5/5' && ne[k] !== 'Intact');
+        if(abnormal && !confirm('This will replace the abnormal neurological findings already recorded. Continue?')) return;
+        Object.keys(ne).forEach(k => {
+            ne[k] = k.startsWith('p') ? '5/5' : 'Intact';
+            const el = getEl(`neuro_${k}`); if(el) el.value = ne[k];
+        });
+        updateNotes();
+    });
+
+    // --- SECONDARY SURVEY: explicit per-area Normal ---
+    secContainer.addEventListener('click', e => {
+        const btn = e.target.closest('.ss-normal-btn');
+        if(!btn) return;
+        const areaId = btn.dataset.area;
+        const data = patientData.secondary[areaId];
+        if(!data.normal && data.tags.length) {
+            if(!confirm(`Clear the abnormal findings ticked for ${btn.dataset.label} and mark it Normal?`)) return;
+            data.tags = [];
+            document.querySelectorAll(`.tag-checkbox[data-area="${areaId}"]`).forEach(c => { c.checked = false; });
+        }
+        data.normal = !data.normal;
+        updateSsNormalBtn(areaId);
+        updateNotes();
+    });
+
+    function areasInjuredInPrimary() {
+        const map = { Scalp: ['head'], Face: ['face'], Chest: ['chest'], Abdomen: ['abdo'], Pelvis: ['pelvis'], Back: ['back'], Arms: ['limbs', 'hands'], Legs: ['limbs'] };
+        const areas = new Set();
+        patientData.circulation.bodyFindings.filter(f => f.s !== 'None').forEach(f => (map[f.f] || []).forEach(a => areas.add(a)));
+        if(patientData.breathing.findings.some(f => f.s !== 'None')) areas.add('chest');
+        const d = patientData.disability;
+        if([d.pupilL, d.pupilR].some(v => /fixed|sluggish|unreactive|blown/i.test(v)) || (d.pupilL && d.pupilR && d.pupilL !== d.pupilR)) areas.add('eyes');
+        return areas;
+    }
+
+    getEl('btnSsRemainingNormal').addEventListener('click', () => {
+        const unassessed = SS_AREAS.filter(a => { const d = patientData.secondary[a.id]; return !d.normal && !d.tags.length && !d.text; });
+        const injured = areasInjuredInPrimary();
+        const remaining = unassessed.filter(a => !injured.has(a.id));
+        const skipped = unassessed.filter(a => injured.has(a.id)).map(a => a.label).join(', ');
+        if(remaining.length === 0) {
+            if(skipped) alert(`Not marked Normal, because the primary survey recorded a finding: ${skipped}`);
+            return;
+        }
+        if(!confirm(`Mark these unassessed areas as Normal?\n${remaining.map(a => a.label).join(', ')}${skipped ? `\n\nLeft out, because the primary survey recorded a finding: ${skipped}` : ''}`)) return;
+        remaining.forEach(a => { patientData.secondary[a.id].normal = true; updateSsNormalBtn(a.id); });
+        updateNotes();
+    });
+
+    // --- MANUAL EDITS TO THE NOTE PANELS ---
+    // Once a note panel is edited by hand it is locked: form changes no longer overwrite it until the
+    // clinician explicitly discards the edits.
+    ['initial', 'secondary'].forEach(panel => {
+        const out = getEl(`${panel}NoteOutput`);
+        out.addEventListener('input', () => {
+            patientData._manualEdits[panel] = out.innerHTML;
+            setEditedBanner(panel, true);
+            saveState();
+        });
+    });
+    document.querySelectorAll('.regen-btn').forEach(btn => btn.addEventListener('click', () => {
+        if(!confirm('Discard your manual edits to this note and regenerate it from the form?')) return;
+        patientData._manualEdits[btn.dataset.panel] = null;
+        setEditedBanner(btn.dataset.panel, false);
+        updateNotes();
+    }));
+
+    // --- RESUME / NEW PATIENT PROMPT ---
+    const stripMeta = (obj) => { const { _savedAt, _manualEdits, _version, ...rest } = obj; return JSON.stringify(rest); };
+    const PRISTINE = stripMeta(patientData);
+
+    getEl('btnResumeContinue').addEventListener('click', () => getEl('resume-modal').classList.add('hidden'));
+    let resumeIsOld = false;
+    getEl('btnResumeNew').addEventListener('click', () => {
+        if(!resumeIsOld && !confirm('This permanently deletes the saved record. Start a new patient?')) return;
+        clearRecordAndReload();
+    });
+
+    function maybeShowResumePrompt() {
+        if(stripMeta(patientData) === PRISTINE) return;
+        const savedAt = patientData._savedAt ? new Date(patientData._savedAt) : null;
+        getEl('resume-saved-at').textContent = savedAt && !isNaN(savedAt)
+            ? `Last saved ${savedAt.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.`
+            : 'Last saved time unknown.';
+        const bits = [];
+        if(patientData.arrival.time) bits.push(`Arrival ${patientData.arrival.time}`);
+        if(patientData.atmist.age) bits.push(`Age ${patientData.atmist.age}`);
+        if(patientData.atmist.mech) bits.push(patientData.atmist.mech);
+        getEl('resume-summary').textContent = bits.length ? bits.join(' · ') : '';
+        const old = !savedAt || isNaN(savedAt) || (Date.now() - savedAt.getTime()) > 12 * 3600 * 1000;
+        resumeIsOld = old;
+        getEl('resume-old-warning').classList.toggle('hidden', !old);
+        // The likely choice comes first and in blue: carry on with a recent record, start afresh after an old one
+        const PRIMARY = ['bg-blue-600', 'text-white', 'font-black', 'hover:bg-blue-700'];
+        const SECONDARY = ['bg-slate-100', 'text-slate-800', 'font-bold', 'border', 'border-slate-300', 'hover:bg-slate-200'];
+        const [likely, other] = old ? ['btnResumeNew', 'btnResumeContinue'] : ['btnResumeContinue', 'btnResumeNew'];
+        getEl(likely).classList.remove(...SECONDARY); getEl(likely).classList.add(...PRIMARY);
+        getEl(other).classList.remove(...PRIMARY); getEl(other).classList.add(...SECONDARY);
+        getEl(likely).parentElement.prepend(getEl(likely));
+        getEl('resume-modal').classList.remove('hidden');
+        getEl(likely).focus();
+    }
+
+    window.addEventListener('storage', e => {
+        if(e.key === STORAGE_KEY || e.key === null) getEl('other-tab-banner').classList.remove('hidden');
+    });
+    getEl('btnOtherTabReload').addEventListener('click', () => { suppressSave = true; location.reload(); });
+
     renderBloodProducts();
     loadState();
+    maybeShowResumePrompt();
     updateNotes();
 });

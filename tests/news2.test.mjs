@@ -100,6 +100,7 @@ test('in the browser: loads with no script errors and the obs table shows the sc
         window.updateObs(0, 'spo2', '94');
         window.updateObs(0, 'temp', '38.5');
         window.updateObs(0, 'gcs', '15');
+        window.updateObs(0, 'onO2', false);
     });
     const badge = await p.$eval('#obsBody .news2-badge', (el) => el.textContent.trim());
     assert.equal(badge, '7 High');

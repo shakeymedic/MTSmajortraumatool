@@ -36,6 +36,24 @@ html .bg-amber-600{background-color:#b45309}
         <div class="dc-value" id="dept-clock-value">--:--</div>
     </div>
 
+    <div id="resume-modal" role="dialog" aria-modal="true" aria-labelledby="resume-title" class="hidden fixed inset-0 z-[120] bg-slate-900/70 flex items-center justify-center p-4">
+        <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h2 id="resume-title" class="text-lg font-black text-slate-900">Saved record found</h2>
+            <p class="text-sm text-slate-700">This device has a saved trauma record. <span id="resume-saved-at" class="font-bold"></span></p>
+            <p class="text-sm text-slate-700" id="resume-summary"></p>
+            <p id="resume-old-warning" class="hidden text-sm font-bold text-red-700">This record is more than 12 hours old — it is very likely a previous patient.</p>
+            <div class="flex flex-col sm:flex-row gap-2">
+                <button type="button" id="btnResumeNew" class="flex-1 px-4 py-3 bg-blue-600 text-white font-black rounded-lg hover:bg-blue-700">Start new patient</button>
+                <button type="button" id="btnResumeContinue" class="flex-1 px-4 py-3 bg-slate-100 text-slate-800 font-bold border border-slate-300 rounded-lg hover:bg-slate-200">Continue this record</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="other-tab-banner" role="alert" class="hidden fixed bottom-0 inset-x-0 z-[118] bg-red-700 text-white px-4 py-3 text-sm font-bold flex flex-wrap items-center justify-center gap-3">
+        <span>This record has been changed in another tab. Using both will lose entries.</span>
+        <button type="button" id="btnOtherTabReload" class="px-3 py-2 bg-white text-red-700 rounded font-black">Load the latest here</button>
+    </div>
+
     <div id="undo-toast" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-[110] bg-slate-900 text-white px-4 py-3 rounded-lg shadow-lg flex items-center gap-3 text-sm max-w-[92vw]">
         <span id="undo-toast-msg" class="truncate"></span>
         <button type="button" id="undo-toast-btn" class="font-bold text-teal-300 underline shrink-0">Undo</button>
@@ -47,10 +65,11 @@ html .bg-amber-600{background-color:#b45309}
                 <div class="flex items-center gap-3">
                     <img src="https://raw.githubusercontent.com/shakeymedic/wmem/main/emevidence_logo.png" alt="EM Evidence logo" class="h-12 md:h-14 w-auto object-contain">
                     <div>
-                        <h1 class="text-lg md:text-xl font-black text-slate-900 leading-tight">MTS Major Trauma Admission Tool <span class="text-[10px] font-medium text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border align-middle ml-1">v3.5</span></h1>
+                        <h1 class="text-lg md:text-xl font-black text-slate-900 leading-tight">MTS Major Trauma Admission Tool <span class="text-[10px] font-medium text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border align-middle ml-1">v3.6</span></h1>
                         <p class="text-[10px] text-green-600 font-bold flex items-center gap-1" id="saveStatus">
                             <span class="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span> Auto-save
                         </p>
+                        <p class="hidden text-xs text-red-700 font-bold" id="saveFailed" role="alert">NOT SAVING: copy the note before closing</p>
                     </div>
                 </div>
             </div>
@@ -110,7 +129,7 @@ html .bg-amber-600{background-color:#b45309}
     <main class="container mx-auto px-4 py-6">
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
             
-            <div class="lg:col-span-7 xl:col-span-8 flex flex-col space-y-6">
+            <div id="form-col" class="lg:col-span-7 xl:col-span-8 flex flex-col space-y-6">
 
                 <details id="sec-zero" class="bg-slate-800 text-slate-200 p-4 rounded-xl shadow-sm border border-slate-600 group open:ring-2 open:ring-blue-500">
                     <summary class="font-black text-lg uppercase cursor-pointer flex items-center gap-2 list-none select-none">
@@ -291,7 +310,7 @@ html .bg-amber-600{background-color:#b45309}
                                         <button type="button" class="time-btn" data-for="TxaBolus">🕒 Now</button>
                                     </div>
                                     <div class="flex gap-4">
-                                        <label class="flex items-center space-x-1 cursor-pointer"><input type="radio" name="txaBolusDose" value="None" checked class="text-red-600 focus:ring-red-500 w-4 h-4"><span class="text-sm">None</span></label>
+                                        <label class="flex items-center space-x-1 cursor-pointer"><input type="radio" name="txaBolusDose" value="None" class="text-red-600 focus:ring-red-500 w-4 h-4"><span class="text-sm">None</span></label>
                                         <label class="flex items-center space-x-1 cursor-pointer"><input type="radio" name="txaBolusDose" value="1g" class="text-red-600 focus:ring-red-500 w-4 h-4"><span class="text-sm">1g</span></label>
                                         <label class="flex items-center space-x-1 cursor-pointer"><input type="radio" name="txaBolusDose" value="2g" class="text-red-600 focus:ring-red-500 w-4 h-4"><span class="text-sm">2g</span></label>
                                     </div>
@@ -375,7 +394,7 @@ html .bg-amber-600{background-color:#b45309}
                     <h2 class="text-lg font-bold text-slate-900 mb-4 flex items-center"><span class="w-1.5 h-6 bg-slate-400 mr-2 rounded-full"></span>Pre-Hospital / AMPLE</h2>
                     <textarea id="preHospitalOther" rows="2" class="w-full px-3 py-2 border border-slate-400 rounded-md text-sm mb-4 font-medium" placeholder="Additional Pre-hospital notes..."></textarea>
                     <div class="grid grid-cols-1 gap-2 pt-2 border-t border-slate-200">
-                        <div class="flex items-center gap-2"><span class="w-6 font-black text-slate-400 text-center">A</span><input type="text" id="history_a" class="flex-1 px-3 py-1.5 border border-slate-400 rounded text-sm font-medium" placeholder="Allergies"></div>
+                        <div class="flex items-center gap-2"><span class="w-6 font-black text-slate-400 text-center">A</span><input type="text" id="history_a" class="flex-1 px-3 py-1.5 border border-slate-400 rounded text-sm font-medium" placeholder="Allergies (blank = not recorded)"><button type="button" id="btnNKDA" class="phrase-btn">NKDA</button></div>
                         <div class="flex items-center gap-2"><span class="w-6 font-black text-slate-400 text-center">M</span><input type="text" id="history_m" class="flex-1 px-3 py-1.5 border border-slate-400 rounded text-sm font-medium" placeholder="Medications"></div>
                         <div class="flex items-center gap-2"><span class="w-6 font-black text-slate-400 text-center">P</span><input type="text" id="history_p" class="flex-1 px-3 py-1.5 border border-slate-400 rounded text-sm font-medium" placeholder="PMHx"></div>
                         <div class="flex items-center gap-2"><span class="w-6 font-black text-slate-400 text-center">L</span><input type="text" id="history_l" class="flex-1 px-3 py-1.5 border border-slate-400 rounded text-sm font-medium" placeholder="Last Meal"></div>
@@ -393,7 +412,7 @@ html .bg-amber-600{background-color:#b45309}
                     
                     <div class="mb-4 space-y-3">
                         <div class="flex rounded-lg shadow-sm bg-slate-100 p-1 border border-slate-300">
-                             <label class="cursor-pointer flex-1 text-center"><input type="radio" name="airwayStatus" value="Patent" checked class="sr-only toggle-radio peer"><div class="px-2 py-2 rounded text-sm font-bold transition text-slate-600 hover:bg-slate-200 peer-checked:bg-green-600 peer-checked:text-white">Patent</div></label>
+                             <label class="cursor-pointer flex-1 text-center"><input type="radio" name="airwayStatus" value="Patent" class="sr-only toggle-radio peer"><div class="px-2 py-2 rounded text-sm font-bold transition text-slate-600 hover:bg-slate-200 peer-checked:bg-green-600 peer-checked:text-white">Patent</div></label>
                              <label class="cursor-pointer flex-1 text-center"><input type="radio" name="airwayStatus" value="Compromised" class="sr-only toggle-radio peer"><div class="px-2 py-2 rounded text-sm font-bold transition text-slate-600 hover:bg-slate-200 peer-checked:bg-red-600 peer-checked:text-white">Compromised</div></label>
                              <label class="cursor-pointer flex-1 text-center"><input type="radio" name="airwayStatus" value="At Risk" class="sr-only toggle-radio peer"><div class="px-2 py-2 rounded text-sm font-bold transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white">At Risk</div></label>
                         </div>
@@ -453,7 +472,7 @@ html .bg-amber-600{background-color:#b45309}
                         <div class="col-span-2">
                             <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Oxygen</label>
                             <div class="flex rounded-md shadow-sm w-full bg-white">
-                                <label class="cursor-pointer flex-1"><input type="radio" name="breathing_o2" value="Air" checked class="sr-only toggle-radio peer"><div class="py-2.5 text-sm font-bold border border-slate-400 rounded-l text-center transition text-slate-600 hover:bg-slate-100 peer-checked:bg-sky-600 peer-checked:text-white peer-checked:border-sky-600">Air</div></label>
+                                <label class="cursor-pointer flex-1"><input type="radio" name="breathing_o2" value="Air" class="sr-only toggle-radio peer"><div class="py-2.5 text-sm font-bold border border-slate-400 rounded-l text-center transition text-slate-600 hover:bg-slate-100 peer-checked:bg-sky-600 peer-checked:text-white peer-checked:border-sky-600">Air</div></label>
                                 <label class="cursor-pointer flex-1"><input type="radio" name="breathing_o2" value="O2" class="sr-only toggle-radio peer"><div class="py-2.5 text-sm font-bold border-y border-r border-slate-400 rounded-r text-center transition text-slate-600 hover:bg-slate-100 peer-checked:bg-sky-600 peer-checked:text-white peer-checked:border-sky-600">Oxygen</div></label>
                             </div>
                         </div>
@@ -499,6 +518,7 @@ html .bg-amber-600{background-color:#b45309}
                             <div><label class="block text-xs font-bold text-slate-600 uppercase mb-1">BP (Sys/Dia) <span id="bp_trend" class="trend-arrow"></span></label><input type="text" id="circ_bp" placeholder="120/80" class="w-full text-xl font-mono font-black px-2 py-2 border border-slate-400 rounded text-center focus:ring-red-500"><p id="bp_alert" class="text-xs font-bold hidden mt-1"></p></div>
                             <div><label class="block text-xs font-bold text-slate-600 uppercase mb-1">CRT (sec)</label><input type="number" id="circ_capRefill" aria-label="CRT (sec)" class="w-full text-xl font-mono font-black px-2 py-2 border border-slate-400 rounded text-center focus:ring-red-500"></div>
                         </div>
+                        <p class="child-notice hidden mt-2 p-2 text-xs font-bold text-blue-900 bg-blue-50 border border-blue-300 rounded">Under 16: adult HR, BP, RR and shock index alerts and NEWS2 are switched off. Use age-specific ranges.</p>
                         <div id="calc_results" class="mt-2 text-center text-xs font-bold text-red-700 hidden">
                             </div>
                     </div>
@@ -515,7 +535,7 @@ html .bg-amber-600{background-color:#b45309}
                             </div>
                         </div>
                         <div class="bg-white border-l-[6px] border-red-600 p-3 mb-3 shadow-sm text-center">
-                            <p class="font-black text-red-600 text-sm">⚠️ PROMPT: GIVE TRANEXAMIC ACID & CALCIUM ⚠️</p>
+                            <p class="font-black text-red-600 text-sm">⚠️ PROMPT: GIVE TRANEXAMIC ACID (ASAP — not more than 3 h after injury unless hyperfibrinolysis) & CALCIUM ⚠️</p>
                         </div>
                         <div id="mhpDetails" class="hidden space-y-3">
                             <div><label class="block text-[10px] font-bold text-red-900 uppercase mb-1">Crystalloid (ml)</label><input type="number" id="mhp_crystalloid" class="w-full px-2 py-1 border border-red-400 rounded text-center font-mono font-black" placeholder="0"></div>
@@ -574,10 +594,11 @@ html .bg-amber-600{background-color:#b45309}
                              <button type="button" class="time-btn" id="btn-txa-now">🕒 Now</button>
                          </div>
                          <div class="flex gap-6">
-                            <label class="flex items-center space-x-2 cursor-pointer"><input type="radio" name="txaGiven" value="None" checked class="text-red-600 focus:ring-red-500 w-5 h-5"><span>None</span></label>
+                            <label class="flex items-center space-x-2 cursor-pointer"><input type="radio" name="txaGiven" value="None" class="text-red-600 focus:ring-red-500 w-5 h-5"><span>None</span></label>
                             <label class="flex items-center space-x-2 cursor-pointer"><input type="radio" name="txaGiven" value="1g" class="text-red-600 focus:ring-red-500 w-5 h-5"><span>1g</span></label>
                             <label class="flex items-center space-x-2 cursor-pointer"><input type="radio" name="txaGiven" value="2g" class="text-red-600 focus:ring-red-500 w-5 h-5"><span>2g</span></label>
                          </div>
+                        <p id="txa_notice" role="status" class="hidden mt-2 p-2 text-xs font-bold text-red-900 bg-red-50 border border-red-300 rounded"></p>
                     </div>
                     
                     <div class="mb-4 bg-slate-50 p-4 rounded-xl border border-slate-400">
@@ -627,7 +648,7 @@ html .bg-amber-600{background-color:#b45309}
                         </label>
                         
                         <div class="flex rounded-lg shadow-sm bg-slate-100 p-1 mb-4 border border-slate-300">
-                            <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_avpu" value="Alert" checked class="sr-only toggle-radio peer"><div class="px-2 py-3 text-sm font-bold rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-green-500 peer-checked:text-white">A</div></label>
+                            <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_avpu" value="Alert" class="sr-only toggle-radio peer"><div class="px-2 py-3 text-sm font-bold rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-green-500 peer-checked:text-white">A</div></label>
                             <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_avpu" value="Voice" class="sr-only toggle-radio peer"><div class="px-2 py-3 text-sm font-bold rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white">V</div></label>
                             <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_avpu" value="Pain" class="sr-only toggle-radio peer"><div class="px-2 py-3 text-sm font-bold rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-orange-500 peer-checked:text-white">P</div></label>
                             <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_avpu" value="Unresponsive" class="sr-only toggle-radio peer"><div class="px-2 py-3 text-sm font-bold rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-red-600 peer-checked:text-white">U</div></label>
@@ -636,7 +657,7 @@ html .bg-amber-600{background-color:#b45309}
 
                     <div class="flex items-center justify-center gap-2 mb-3 bg-slate-100 border border-slate-300 rounded-lg py-2">
                         <span class="text-xs font-bold text-slate-500 uppercase">GCS Total</span>
-                        <span id="gcs_total" class="text-2xl font-mono font-black text-slate-800">15</span>
+                        <span id="gcs_total" class="text-2xl font-mono font-black text-slate-800">—</span>
                         <span id="gcs_trend" class="trend-arrow"></span>
                     </div>
 
@@ -644,31 +665,34 @@ html .bg-amber-600{background-color:#b45309}
                         <div>
                             <label class="block text-xs font-bold text-slate-600 mb-1">Eyes (E)</label>
                             <div class="flex rounded-lg shadow-sm bg-slate-100 p-1 border border-slate-300">
-                                <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsE" value="4" checked class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">4</span><span class="block text-[9px] font-normal">Spontaneous</span></div></label>
+                                <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsE" value="4" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">4</span><span class="block text-[9px] font-normal">Spontaneous</span></div></label>
                                 <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsE" value="3" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">3</span><span class="block text-[9px] font-normal">To voice</span></div></label>
                                 <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsE" value="2" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">2</span><span class="block text-[9px] font-normal">To pain</span></div></label>
                                 <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsE" value="1" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">1</span><span class="block text-[9px] font-normal">None</span></div></label>
+                                <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsE" value="NT" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">NT</span><span class="block text-[9px] font-normal">Not testable</span></div></label>
                             </div>
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-600 mb-1">Verbal (V)</label>
                             <div class="flex rounded-lg shadow-sm bg-slate-100 p-1 border border-slate-300">
-                                <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsV" value="5" checked class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">5</span><span class="block text-[9px] font-normal">Orientated</span></div></label>
+                                <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsV" value="5" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">5</span><span class="block text-[9px] font-normal">Orientated</span></div></label>
                                 <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsV" value="4" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">4</span><span class="block text-[9px] font-normal">Confused</span></div></label>
                                 <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsV" value="3" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">3</span><span class="block text-[9px] font-normal">Words</span></div></label>
                                 <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsV" value="2" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">2</span><span class="block text-[9px] font-normal">Sounds</span></div></label>
                                 <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsV" value="1" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">1</span><span class="block text-[9px] font-normal">None</span></div></label>
+                                <label class="cursor-pointer flex-1 text-center"><input type="radio" name="disability_gcsV" value="NT" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">NT</span><span class="block text-[9px] font-normal">Not testable</span></div></label>
                             </div>
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-600 mb-1">Motor (M)</label>
                             <div class="flex flex-wrap rounded-lg shadow-sm bg-slate-100 p-1 border border-slate-300">
-                                <label class="cursor-pointer flex-1 min-w-[16%] text-center"><input type="radio" name="disability_gcsM" value="6" checked class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">6</span><span class="block text-[9px] font-normal">Obeys</span></div></label>
-                                <label class="cursor-pointer flex-1 min-w-[16%] text-center"><input type="radio" name="disability_gcsM" value="5" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">5</span><span class="block text-[9px] font-normal">Localises</span></div></label>
-                                <label class="cursor-pointer flex-1 min-w-[16%] text-center"><input type="radio" name="disability_gcsM" value="4" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">4</span><span class="block text-[9px] font-normal">Withdraws</span></div></label>
-                                <label class="cursor-pointer flex-1 min-w-[16%] text-center"><input type="radio" name="disability_gcsM" value="3" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">3</span><span class="block text-[9px] font-normal">Flexion</span></div></label>
-                                <label class="cursor-pointer flex-1 min-w-[16%] text-center"><input type="radio" name="disability_gcsM" value="2" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">2</span><span class="block text-[9px] font-normal">Extension</span></div></label>
-                                <label class="cursor-pointer flex-1 min-w-[16%] text-center"><input type="radio" name="disability_gcsM" value="1" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">1</span><span class="block text-[9px] font-normal">None</span></div></label>
+                                <label class="cursor-pointer flex-1 min-w-[12%] text-center"><input type="radio" name="disability_gcsM" value="6" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">6</span><span class="block text-[9px] font-normal">Obeys</span></div></label>
+                                <label class="cursor-pointer flex-1 min-w-[12%] text-center"><input type="radio" name="disability_gcsM" value="5" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">5</span><span class="block text-[9px] font-normal">Localises</span></div></label>
+                                <label class="cursor-pointer flex-1 min-w-[12%] text-center"><input type="radio" name="disability_gcsM" value="4" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">4</span><span class="block text-[9px] font-normal">Withdraws</span></div></label>
+                                <label class="cursor-pointer flex-1 min-w-[12%] text-center"><input type="radio" name="disability_gcsM" value="3" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">3</span><span class="block text-[9px] font-normal">Flexion</span></div></label>
+                                <label class="cursor-pointer flex-1 min-w-[12%] text-center"><input type="radio" name="disability_gcsM" value="2" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">2</span><span class="block text-[9px] font-normal">Extension</span></div></label>
+                                <label class="cursor-pointer flex-1 min-w-[12%] text-center"><input type="radio" name="disability_gcsM" value="1" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">1</span><span class="block text-[9px] font-normal">None</span></div></label>
+                                <label class="cursor-pointer flex-1 min-w-[12%] text-center"><input type="radio" name="disability_gcsM" value="NT" class="sr-only toggle-radio peer"><div class="px-1 py-2 leading-tight rounded transition text-slate-600 hover:bg-slate-200 peer-checked:bg-yellow-500 peer-checked:text-white"><span class="block text-sm font-bold">NT</span><span class="block text-[9px] font-normal">Not testable</span></div></label>
                             </div>
                         </div>
                     </div>
@@ -1033,10 +1057,17 @@ html .bg-amber-600{background-color:#b45309}
                         <input type="text" id="pr_findings" class="w-full px-3 py-2 border border-orange-300 rounded text-sm bg-white" placeholder="Tone, sensation, blood, prostate.">
                     </div>
 
+                    <div class="flex items-center justify-between mb-2">
+                        <p class="text-[11px] text-slate-500">Areas not marked Normal and with no findings are documented as <b>Not assessed</b>.</p>
+                        <button type="button" id="btnSsRemainingNormal" class="px-3 py-1 text-xs font-bold bg-green-50 text-green-700 border-2 border-green-300 rounded hover:bg-green-100 transition shrink-0 ml-2">Mark remaining Normal</button>
+                    </div>
                     <div id="secondary_container" class="space-y-4"></div>
                     
                     <div class="mt-8 pt-4 border-t-2 border-slate-300">
-                        <h3 class="text-base font-black text-slate-800 uppercase mb-4">Detailed Neurological Examination</h3>
+                        <div class="flex items-center justify-between mb-4">
+                            <h3 class="text-base font-black text-slate-800 uppercase">Detailed Neurological Examination</h3>
+                            <button type="button" id="btnNeuroNormal" class="px-3 py-1 text-xs font-bold bg-green-50 text-green-700 border-2 border-green-300 rounded hover:bg-green-100 transition">Set All Normal</button>
+                        </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div class="bg-slate-50 p-3 rounded border border-slate-300">
                                 <span class="block text-xs font-black text-slate-500 uppercase mb-2 border-b border-slate-200 pb-1">Upper Limbs</span>
@@ -1165,12 +1196,12 @@ html .bg-amber-600{background-color:#b45309}
                 </section>
 
                 <footer class="mt-8 py-8 text-center border-t border-slate-300">
-                    <p class="text-xs text-slate-500 font-bold mb-1">&copy; West Midlands Evidence Based Emergency Medicine Ltd.</p>
+                    <p class="text-xs text-slate-500 font-bold mb-1">&copy; EM Evidence (West Midlands Evidence Based Emergency Medicine Ltd)</p>
                     <p class="text-xs text-slate-500">Developed by Dr Jake Turner. Free to use in direct patient care as a clinical notes-assistance device.</p>
                 </footer>
             </div>
 
-            <div class="lg:col-span-5 xl:col-span-4 relative">
+            <div id="notes-col" class="lg:col-span-5 xl:col-span-4 relative">
                 <div class="sticky top-24 space-y-6">
                     <section class="bg-white p-4 rounded-xl shadow-lg border border-slate-300">
                         <div class="flex justify-between items-center mb-3">
@@ -1178,6 +1209,7 @@ html .bg-amber-600{background-color:#b45309}
                             <button id="copyInitial" class="px-3 py-1 text-xs font-bold bg-blue-600 text-white rounded hover:bg-blue-700 transition shadow-sm">Copy Rich Text</button>
                             <button onclick="window.print()" class="px-3 py-1 text-xs font-bold bg-slate-600 text-white rounded hover:bg-slate-700 transition shadow-sm">🖨️ Print</button>
                         </div>
+                        <div id="initialNoteEditedBanner" class="edited-banner hidden">Manually edited — form changes no longer update this note. <button type="button" class="regen-btn" data-panel="initial">Discard edits &amp; regenerate</button></div>
                         <div id="initialNoteOutput" contenteditable="true" class="rich-output focus:ring-2 ring-blue-500 ring-offset-2"></div>
                     </section>
                     
@@ -1186,6 +1218,7 @@ html .bg-amber-600{background-color:#b45309}
                             <h2 class="text-sm font-bold text-slate-700 uppercase tracking-wide">Secondary Survey Note</h2>
                             <button id="copySecondary" class="px-3 py-1 text-xs font-bold bg-blue-600 text-white rounded hover:bg-blue-700 transition shadow-sm">Copy Rich Text</button>
                         </div>
+                        <div id="secondaryNoteEditedBanner" class="edited-banner hidden">Manually edited — form changes no longer update this note. <button type="button" class="regen-btn" data-panel="secondary">Discard edits &amp; regenerate</button></div>
                         <div id="secondaryNoteOutput" contenteditable="true" class="rich-output focus:ring-2 ring-blue-500 ring-offset-2" style="min-height: 20rem;"></div>
                     </section>
                 </div>
