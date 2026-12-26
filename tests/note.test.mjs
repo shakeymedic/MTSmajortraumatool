@@ -137,6 +137,9 @@ test('observations: oxygen starts unknown and copied rows are marked until confi
     const p = await openPage();
     await set(p, '#circ_hr', '90'); await p.click('#btnAddObs');
     assert.match(await initial(p), /O2 status not recorded/);
+    assert.match(await initial(p), /Copied from primary survey, not confirmed as re-measured/);
+    await p.click('.confirm-obs-btn');
+    assert.doesNotMatch(await initial(p), /not confirmed as re-measured/);
     await p.click('#btnCopyLastObs');
     assert.match(await initial(p), /not confirmed as re-measured/);
     await p.click('.confirm-obs-btn');
