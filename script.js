@@ -19,9 +19,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // Values that were simply not entered are printed as "Not recorded".
     const NA = 'Not assessed';
     const NR = 'Not recorded';
+    // Findings typed without the matching Yes/Performed being selected
+    const UNCONFIRMED = 'not confirmed as done';
 
     // --- DATA STORE ---
-    const DATA_VERSION = '3.6';
+    const DATA_VERSION = '3.7';
     let patientData = {
         _version: DATA_VERSION,
         _savedAt: '',
@@ -31,12 +33,13 @@ document.addEventListener('DOMContentLoaded', () => {
         arrival: { time: '', specialties: [], consultantTime: '' },
         atmist: { paramedicHandover: '', age: '', ageEst: false, time: '', mech: '', inj: '', signs: '', phTreatments: [], phTreatmentsFree: '', phDrugs: [], phDrugsFree: '', safeguarding: 'No Concern', pregnancy: 'Not Applicable',
             atScene: { entrapment: '', entrapmentTime: '', extrication: '', extricationTime: '' },
-            txaBolusDose: 'None', txaBolusTime: '', txaInfusion: false, txaInfusionTime: ''
+            // For these and the other Yes/No questions: '' = not answered, so it is never shown as "No" or "None"
+            txaBolusDose: '', txaBolusTime: '', txaInfusion: '', txaInfusionTime: ''
         },
         prehosp: { notes: '', history: {a:'', m:'', p:'', l:'', e:''} },
-        airway: { status: '', rsi: false, rsiData: {size:'', length:'', grade:'', etco2:'', drugs:'', time:'', preGcs:''}, adjuncts: [], collar: false, blocks: false, traumaMat: false, notes: '', treatmentGiven: [], treatmentGivenFree: '', phIntubation: false, phIntubationGcs: '' },
+        airway: { status: '', rsi: false, rsiData: {size:'', length:'', grade:'', etco2:'', drugs:'', time:'', preGcs:''}, adjuncts: [], collar: false, blocks: false, traumaMat: false, notes: '', treatmentGiven: [], treatmentGivenFree: '', phIntubation: '', phIntubationGcs: '' },
         breathing: { rr: '', sats: '', o2: '', fio2: '', findings: [], notes: '', treatmentGiven: [], treatmentGivenFree: '' },
-        circulation: { hr: '', bp: '', crt: '', lines: [], bodyFindings: [], txa: 'None', txaTime: '', binder: false, binderTime: '', ktd: false, ktdTime: '', tourniquet: false, tourniquetTime: '', notes: '', treatmentGiven: [], treatmentGivenFree: '' },
+        circulation: { hr: '', bp: '', crt: '', lines: [], bodyFindings: [], txa: '', txaTime: '', binder: false, binderTime: '', ktd: false, ktdTime: '', tourniquet: false, tourniquetTime: '', notes: '', treatmentGiven: [], treatmentGivenFree: '' },
         mhp: { activated: false, time: '', crystalloid: '', units: { rbc: [], ffp: [], plt: [], cryo: [] } },
         disability: { avpu: '', headInjury: false, gcsE: '', gcsV: '', gcsM: '', pupilL: '', pupilR: '', glucose: '', ma4l: false, treatmentGiven: [], treatmentGivenFree: '' },
         exposure: { temp: '', notes: '', treatmentGiven: [], treatmentGivenFree: '' },
@@ -46,12 +49,12 @@ document.addEventListener('DOMContentLoaded', () => {
             gasType: 'VBG', vbg: {ph:'', pco2:'', po2:'', hco3:'', be:'', lac:'', ca:'', abgFio2:''}, 
             secGasType: 'VBG', vbgSec: {ph:'', pco2:'', po2:'', hco3:'', be:'', lac:'', ca:''},
             efast: { ruq: '', luq: '', pelvis: '', pericardial: '', lung: '' },
-            efastCompleted: false, efastTime: '',
-            rotem: false, rotemTime: '', rotemResults: '',
-            ctTrauma: false, ctTraumaTime: '',
-            ctHotReport: false, ctHotReportTime: '', ctHotReportFindings: '',
-            edIntubation: false, edIntubationTime: '',
-            chestDrain: false, chestDrainTime: '', chestDrainSide: '',
+            efastCompleted: '', efastTime: '',
+            rotem: '', rotemTime: '', rotemResults: '',
+            ctTrauma: '', ctTraumaTime: '',
+            ctHotReport: '', ctHotReportTime: '', ctHotReportFindings: '',
+            edIntubation: '', edIntubationTime: '',
+            chestDrain: '', chestDrainTime: '', chestDrainSide: '',
             otherImaging: '', treatmentFluids: '', treatmentSplintage: '',
             imaging: '' 
         },
@@ -90,10 +93,21 @@ document.addEventListener('DOMContentLoaded', () => {
     // a common ED trauma-flowsheet proxy for full ACVPU, since this tool records GCS rather than AVPU in the obs table.
     function calcNews2(o) {
         const rr = parseFloat(o.rr), spo2 = parseFloat(o.spo2), hr = parseFloat(o.hr), temp = parseFloat(o.temp);
-        const sysBpStr = (o.bp || '').split('/')[0];
-        const sys = parseFloat(sysBpStr);
+        // Same reading of the box as parseBp(): "120/80", or a systolic alone
+        const bpM = String(o.bp || '').match(/^\s*(\d+)\s*(?:\/\s*(\d+))?/);
+        const sys = bpM ? Number(bpM[1]) : NaN;
         const gcs = parseFloat(o.gcs);
         const parts = {};
+
+        // Values that cannot be real (a mistyped entry) give no score at all, rather than a normal-looking one
+        const invalid = [];
+        if (hr < 0) invalid.push('HR');
+        if (bpM && (bpM[1].length > 3 || Number(bpM[2]) > sys)) invalid.push('BP');
+        if (rr < 0) invalid.push('RR');
+        if (spo2 < 0 || spo2 > 100) invalid.push('SpO2');
+        if (temp < 0) invalid.push('Temp');
+        if (gcs < 3 || gcs > 15 || gcs % 1) invalid.push('GCS');
+        if (invalid.length) return { invalid };
 
         if (!isNaN(rr)) {
             if (rr <= 8) parts.rr = 3;
@@ -132,7 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
             else parts.temp = 2;
         }
 
-        if (Object.keys(parts).length === 0) return null; // no physiological values entered yet for this row
+        if (Object.keys(parts).length === 0 && o.onO2 !== true) return null; // nothing that scores entered yet for this row
         if (o.onO2 === true) parts.o2 = 2;
         else if (o.onO2 === false) parts.o2 = 0; // anything else = not recorded, so the score stays partial
         const scoredKeys = Object.keys(parts);
@@ -145,6 +159,14 @@ document.addEventListener('DOMContentLoaded', () => {
         else { band = 'Low'; colorClass = 'news2-low'; }
         const complete = ['rr','spo2','o2','bp','hr','consciousness','temp'].every(k => k in parts);
         return { total, band, colorClass, partial: !complete };
+    }
+
+    // "120/80", or a systolic alone ("70", "70/-"). valid = false for something that cannot be a BP, such as "12080"
+    function parseBp(bp) {
+        const m = String(bp || '').match(/^\s*(\d+)\s*(?:\/\s*(\d+))?/);
+        const sys = m ? Number(m[1]) : NaN, dia = m && m[2] ? Number(m[2]) : NaN;
+        const valid = !m || (m[1].length <= 3 && !(dia > sys));
+        return valid ? { sys, dia, valid } : { sys: NaN, dia: NaN, valid };
     }
 
     // RCP: NEWS should not be used in children (under 16) or in pregnancy. The adult HR/BP/RR alert
@@ -201,6 +223,13 @@ document.addEventListener('DOMContentLoaded', () => {
         else if(diff > 720) diff -= 1440;
         return diff;
     }
+    // Minutes from a past HH:MM until now. The incident is always in the past, so a clock time later than now
+    // was yesterday; unless it is only a little later (within 12 hours), when it may equally be a typing slip (unsure).
+    function minutesSince(t) {
+        const near = minutesBetween(t, getTime());
+        if(near === null) return null;
+        return { mins: near < 0 ? near + 1440 : near, unsure: near < 0 && t > getTime() };
+    }
     function elapsedStr(arrival, event) {
         const mins = minutesBetween(arrival, event);
         if(mins === null) return '';
@@ -209,13 +238,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- LOCAL STORAGE & RESTORE ---
     let suppressSave = false; // set while clearing the record so nothing is written back before reload
+    let holdSave = true; // set until the page has loaded and any "saved record found" question is answered, so opening a record never re-dates it
+    let lastStored = null; // the stored record as this tab last read or wrote it
+    let staleTab = false; // another tab has changed the record: this one must not write over it
+    const changedElsewhere = () => _storage.getItem(STORAGE_KEY) !== lastStored;
     function saveState() {
         if(suppressSave) return;
-        patientData._savedAt = new Date().toISOString();
+        if(holdSave) { showSaveStatus(!_storage.unsaved); return; }
         try {
-            _storage.setItem(STORAGE_KEY, JSON.stringify(patientData));
+            if(staleTab || changedElsewhere()) { markStaleTab(); return; }
+            patientData._savedAt = new Date().toISOString();
+            const json = JSON.stringify(patientData);
+            _storage.setItem(STORAGE_KEY, json);
+            lastStored = json;
             showSaveStatus(!_storage.unsaved);
         } catch(e) { showSaveStatus(false); }
+    }
+    function markStaleTab() {
+        staleTab = true;
+        getEl('other-tab-banner').classList.remove('hidden');
+        showSaveStatus(false);
     }
     // Never claim to be saving when the browser is refusing to store the record
     function showSaveStatus(ok) {
@@ -224,7 +266,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function clearRecordAndReload() {
         suppressSave = true;
-        _storage.removeItem(STORAGE_KEY);
+        // Never delete a newer record from another tab: reloading asks what to do with it instead
+        if(!changedElsewhere()) _storage.removeItem(STORAGE_KEY);
         location.reload();
     }
 
@@ -242,6 +285,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function loadState() {
         const saved = _storage.getItem(STORAGE_KEY);
+        lastStored = saved;
         if (saved) {
             try {
                 const parsed = JSON.parse(saved);
@@ -295,14 +339,20 @@ document.addEventListener('DOMContentLoaded', () => {
                     const legacyRegion = Array.isArray(patientData.circulation.regionFindings) ? patientData.circulation.regionFindings : [];
                     const merged = Array.isArray(patientData.circulation.bodyFindings) ? patientData.circulation.bodyFindings.slice() : [];
                     const siteMap = { 'L Arm': {f:'Arms', s:'L'}, 'R Arm': {f:'Arms', s:'R'}, 'L Leg': {f:'Legs', s:'L'}, 'R Leg': {f:'Legs', s:'R'} };
+                    // Left and right of the same region become Both, so neither side is lost
+                    const addSide = (f, s) => {
+                        const found = merged.find(m => m.f === f);
+                        if(!found) merged.push({ f, s });
+                        else if(found.s !== s) found.s = found.s === 'None' ? s : 'Both';
+                    };
                     legacyBleeding.forEach(site => {
                         if(site === 'None Noted') return;
-                        if(siteMap[site]) { if(!merged.some(m => m.f === siteMap[site].f)) merged.push(siteMap[site]); }
+                        if(siteMap[site]) addSide(siteMap[site].f, siteMap[site].s);
                         else if(BODY_REGION_OPTS.includes(site) && !merged.some(m => m.f === site)) merged.push({ f: site, s: 'Both' });
                     });
                     legacyRegion.forEach(rf => {
                         const f = rf.f === 'Long Bones' ? 'Legs' : rf.f;
-                        if(BODY_REGION_OPTS.includes(f) && rf.s !== 'None' && !merged.some(m => m.f === f)) merged.push({ f, s: rf.s });
+                        if(BODY_REGION_OPTS.includes(f) && rf.s !== 'None') addSide(f, rf.s);
                     });
                     patientData.circulation.bodyFindings = merged;
                     delete patientData.circulation.bleeding;
@@ -311,30 +361,30 @@ document.addEventListener('DOMContentLoaded', () => {
                 if(!Array.isArray(patientData.circulation.bodyFindings)) patientData.circulation.bodyFindings = [];
                 if(!Array.isArray(patientData.disability.treatmentGiven)) patientData.disability.treatmentGiven = [];
                 if(patientData.disability.treatmentGivenFree === undefined) patientData.disability.treatmentGivenFree = '';
-                if(patientData.atmist.txaBolusDose === undefined) patientData.atmist.txaBolusDose = 'None';
+                if(patientData.atmist.txaBolusDose === undefined) patientData.atmist.txaBolusDose = '';
                 if(patientData.atmist.txaBolusTime === undefined) patientData.atmist.txaBolusTime = '';
-                if(patientData.atmist.txaInfusion === undefined) patientData.atmist.txaInfusion = false;
+                if(patientData.atmist.txaInfusion === undefined) patientData.atmist.txaInfusion = '';
                 if(patientData.atmist.txaInfusionTime === undefined) patientData.atmist.txaInfusionTime = '';
                 if(!patientData.airway.rsiData) patientData.airway.rsiData = { size:'', length:'', grade:'', etco2:'', drugs:'', time:'', preGcs:'' };
                 if(patientData.airway.rsiData.time === undefined) patientData.airway.rsiData.time = '';
                 if(patientData.airway.rsiData.preGcs === undefined) patientData.airway.rsiData.preGcs = '';
-                if(patientData.airway.phIntubation === undefined) patientData.airway.phIntubation = false;
+                if(patientData.airway.phIntubation === undefined) patientData.airway.phIntubation = '';
                 if(patientData.airway.phIntubationGcs === undefined) patientData.airway.phIntubationGcs = '';
                 if(!patientData.mhp.units) patientData.mhp.units = { rbc: [], ffp: [], plt: [], cryo: [] };
                 ['rbc','ffp','plt','cryo'].forEach(k => { if(!Array.isArray(patientData.mhp.units[k])) patientData.mhp.units[k] = []; });
-                if(patientData.investigations.efastCompleted === undefined) patientData.investigations.efastCompleted = false;
+                if(patientData.investigations.efastCompleted === undefined) patientData.investigations.efastCompleted = '';
                 if(patientData.investigations.efastTime === undefined) patientData.investigations.efastTime = '';
-                if(patientData.investigations.rotem === undefined) patientData.investigations.rotem = false;
+                if(patientData.investigations.rotem === undefined) patientData.investigations.rotem = '';
                 if(patientData.investigations.rotemTime === undefined) patientData.investigations.rotemTime = '';
                 if(patientData.investigations.rotemResults === undefined) patientData.investigations.rotemResults = '';
-                if(patientData.investigations.ctTrauma === undefined) patientData.investigations.ctTrauma = false;
+                if(patientData.investigations.ctTrauma === undefined) patientData.investigations.ctTrauma = '';
                 if(patientData.investigations.ctTraumaTime === undefined) patientData.investigations.ctTraumaTime = '';
-                if(patientData.investigations.ctHotReport === undefined) patientData.investigations.ctHotReport = false;
+                if(patientData.investigations.ctHotReport === undefined) patientData.investigations.ctHotReport = '';
                 if(patientData.investigations.ctHotReportTime === undefined) patientData.investigations.ctHotReportTime = '';
                 if(patientData.investigations.ctHotReportFindings === undefined) patientData.investigations.ctHotReportFindings = '';
-                if(patientData.investigations.edIntubation === undefined) patientData.investigations.edIntubation = false;
+                if(patientData.investigations.edIntubation === undefined) patientData.investigations.edIntubation = '';
                 if(patientData.investigations.edIntubationTime === undefined) patientData.investigations.edIntubationTime = '';
-                if(patientData.investigations.chestDrain === undefined) patientData.investigations.chestDrain = false;
+                if(patientData.investigations.chestDrain === undefined) patientData.investigations.chestDrain = '';
                 if(patientData.investigations.chestDrainTime === undefined) patientData.investigations.chestDrainTime = '';
                 if(patientData.investigations.chestDrainSide === undefined) patientData.investigations.chestDrainSide = '';
                 if(patientData.investigations.otherImaging === undefined) patientData.investigations.otherImaging = '';
@@ -370,7 +420,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 // Up to v3.5 the form started with normal findings already filled in, so an untouched normal value in an
                 // older record cannot be told apart from an examined one. Treat it as not assessed.
-                if(parsed._version !== DATA_VERSION) {
+                const savedVersion = parseFloat(parsed._version) || 0;
+                if(savedVersion < 3.6) {
                     const a = patientData.airway, b = patientData.breathing, d = patientData.disability, ne = patientData.neuroExam;
                     if(a.status === 'Patent' && !a.adjuncts.length) a.status = '';
                     if(b.o2 === 'Air') b.o2 = '';
@@ -379,8 +430,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     patientData.obs.forEach(o => { if(o.onO2 === false) o.onO2 = ''; });
                     const renamed = { 'Hyphema': 'Hyphaema', 'Global Rupture Suspected': 'Globe Rupture Suspected' };
                     patientData.secondary.eyes.tags = patientData.secondary.eyes.tags.map(t => renamed[t] || t);
-                    patientData._version = DATA_VERSION;
                 }
+                // Up to v3.6 an unanswered question was stored as "No"/"None", so those cannot be told apart
+                // from a real negative answer. Treat them as not answered.
+                if(savedVersion < 3.7) {
+                    const at = patientData.atmist, inv = patientData.investigations;
+                    if(at.txaBolusDose === 'None') at.txaBolusDose = '';
+                    if(patientData.circulation.txa === 'None') patientData.circulation.txa = '';
+                    if(at.txaInfusion === false) at.txaInfusion = '';
+                    if(patientData.airway.phIntubation === false) patientData.airway.phIntubation = '';
+                    ['efastCompleted','rotem','ctTrauma','ctHotReport','edIntubation','chestDrain'].forEach(k => { if(inv[k] === false) inv[k] = ''; });
+                }
+                patientData._version = DATA_VERSION;
                 restoreUI();
             } catch (e) { console.error("Error loading save data", e); }
         }
@@ -407,10 +468,8 @@ document.addEventListener('DOMContentLoaded', () => {
         setVal('zps_notes', p.zero.notes);
 
         if(p.arrival.time) {
-            const btn = getEl('btn-arrival-now');
-            btn.innerHTML = `ARRIVAL TIME: <input type="time" value="${p.arrival.time}" class="arrival-time-edit" oninput="window._updateArrivalTime(this.value)">`;
-            btn.classList.add('bg-green-600', 'hover:bg-green-700');
-            btn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
+            setVal('arrival_time', p.arrival.time);
+            showArrivalTimeBox();
         }
 
         renderSpecialties();
@@ -631,8 +690,18 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Helper: restore a boolean value onto a Y/N radio-pair by name
+    // A TXA dose has been chosen ('' = not answered, 'None' = explicitly not given)
+    const txaDosed = (dose) => !!dose && dose !== 'None';
+
+    // The time is edited beside the button, never inside it: a click to correct it must not reset it to now
+    function showArrivalTimeBox() {
+        getEl('arrival-time-box').classList.remove('hidden');
+        getEl('arrival-now-label').textContent = 'CHANGE ARRIVAL TIME TO NOW';
+    }
+
+    // Helper: restore a boolean value onto a Y/N radio-pair by name. An unanswered question stays blank.
     function setCheck2Radio(name, boolVal) {
+        if(typeof boolVal !== 'boolean') return;
         const r = document.querySelector(`input[name="${name}"][value="${boolVal ? 'Y' : 'N'}"]`);
         if(r) r.checked = true;
     }
@@ -797,7 +866,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const excluded = news2Exclusion();
         if(excluded) return `<span class="text-xs font-bold text-slate-600">Not used: ${excluded}</span>`;
         const news = calcNews2(o);
-        return news ? `<span class="news2-badge ${news.colorClass}">${news.total}${news.partial ? '*' : ''} ${news.band}</span>` : `<span class="text-slate-300 text-xs">\u2014</span>`;
+        if(news && news.invalid) return `<span class="news2-badge news2-medium">Check ${news.invalid.join(', ')}</span>`;
+        return news ? `<span class="news2-badge ${news.colorClass}">${news.total}${news.partial ? ' (partial)' : ''} ${news.band}</span>` : `<span class="text-slate-300 text-xs">\u2014</span>`;
+    }
+    // Age and pregnancy decide whether NEWS2 may be used, so every row is refreshed on every change
+    function refreshNews2Cells() {
+        patientData.obs.forEach((o, i) => { const cell = getEl(`news2_cell_${i}`); if(cell) cell.innerHTML = news2Html(o); });
     }
     function renderObs() {
         const tbody = getEl('obsBody');
@@ -806,17 +880,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const tr = document.createElement('tr');
             tr.className = `border-b border-slate-200 ${o.copiedFrom ? 'bg-yellow-50' : 'bg-white'}`;
             tr.innerHTML = `
-                <td class="p-2"><input type="time" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.time)}" onchange="updateObs(${i}, 'time', this.value)"></td>
-                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.hr)}" onchange="updateObs(${i}, 'hr', this.value)"></td>
-                <td class="p-2"><input type="text" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.bp)}" onchange="updateObs(${i}, 'bp', this.value)"></td>
-                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.rr)}" onchange="updateObs(${i}, 'rr', this.value)"></td>
-                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.spo2)}" onchange="updateObs(${i}, 'spo2', this.value)"></td>
-                <td class="p-2"><select aria-label="Oxygen" class="min-w-[4rem] px-1 py-1 text-sm border border-slate-300 rounded bg-white" onchange="updateObs(${i}, 'onO2', this.value === '' ? '' : this.value === 'O2')"><option value="">?</option><option value="Air" ${o.onO2===false?'selected':''}>Air</option><option value="O2" ${o.onO2===true?'selected':''}>O2</option></select></td>
-                <td class="p-2"><input type="number" step="0.1" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.temp||'')}" onchange="updateObs(${i}, 'temp', this.value)"></td>
-                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.gcs)}" onchange="updateObs(${i}, 'gcs', this.value)"></td>
-                <td class="p-2"><input type="text" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" placeholder="L/R" value="${esc(o.pupils||'')}" onchange="updateObs(${i}, 'pupils', this.value)"></td>
+                <td class="p-2"><input type="time" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.time)}" aria-label="Time, observation ${i + 1}" onchange="updateObs(${i}, 'time', this.value)"></td>
+                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.hr)}" aria-label="HR, observation ${i + 1}" onchange="updateObs(${i}, 'hr', this.value)"></td>
+                <td class="p-2"><input type="text" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.bp)}" aria-label="BP, observation ${i + 1}" onchange="updateObs(${i}, 'bp', this.value)"></td>
+                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.rr)}" aria-label="RR, observation ${i + 1}" onchange="updateObs(${i}, 'rr', this.value)"></td>
+                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.spo2)}" aria-label="SpO2, observation ${i + 1}" onchange="updateObs(${i}, 'spo2', this.value)"></td>
+                <td class="p-2"><select aria-label="Oxygen, observation ${i + 1}" class="min-w-[4rem] px-1 py-1 text-sm border border-slate-300 rounded bg-white" onchange="updateObs(${i}, 'onO2', this.value === '' ? '' : this.value === 'O2')"><option value="">?</option><option value="Air" ${o.onO2===false?'selected':''}>Air</option><option value="O2" ${o.onO2===true?'selected':''}>O2</option></select></td>
+                <td class="p-2"><input type="number" step="0.1" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.temp||'')}" aria-label="Temperature, observation ${i + 1}" onchange="updateObs(${i}, 'temp', this.value)"></td>
+                <td class="p-2"><input type="number" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" value="${esc(o.gcs)}" aria-label="GCS, observation ${i + 1}" onchange="updateObs(${i}, 'gcs', this.value)"></td>
+                <td class="p-2"><input type="text" class="w-full px-2 py-1 text-sm border border-slate-300 rounded" placeholder="L/R" value="${esc(o.pupils||'')}" aria-label="Pupils left/right, observation ${i + 1}" onchange="updateObs(${i}, 'pupils', this.value)"></td>
                 <td class="p-2 text-center"><span id="news2_cell_${i}">${news2Html(o)}</span>${o.copiedFrom ? `<button type="button" class="confirm-obs-btn" onclick="confirmObs(${i})">Copied from ${esc(o.copiedFrom)}. Tap once checked</button>` : ''}</td>
-                <td class="p-2 text-center"><button class="text-red-500 hover:text-red-700 font-bold" onclick="removeObs(${i})">&times;</button></td>
+                <td class="p-2 text-center"><button type="button" aria-label="Remove observation ${i + 1}" class="text-red-500 hover:text-red-700 font-bold" onclick="removeObs(${i})">&times;</button></td>
             `;
             tbody.appendChild(tr);
         });
@@ -824,8 +898,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.updateObs = function(index, field, value) {
         patientData.obs[index][field] = value;
-        const cell = getEl(`news2_cell_${index}`);
-        if(cell) cell.innerHTML = news2Html(patientData.obs[index]);
         updateNotes();
     };
     window.confirmObs = function(index) {
@@ -848,10 +920,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // so nothing has to be re-typed. Only used when there are no obs rows yet — never overwrites real data.
     function firstObsFromPrimarySurvey() {
         const p = patientData;
-        const gcsParts = [p.disability.gcsE, p.disability.gcsV, p.disability.gcsM];
-        const gcsTot = gcsParts.every(v => v !== '' && v !== undefined && v !== null) ? (parseInt(p.disability.gcsE) + parseInt(p.disability.gcsV) + parseInt(p.disability.gcsM)) : '';
+        const gcsTot = gcsTotal(p.disability) ?? '';
         const pupils = (p.disability.pupilL || p.disability.pupilR) ? `${p.disability.pupilL || '?'}/${p.disability.pupilR || '?'}` : '';
-        return {
+        const row = {
             time: getTime(),
             hr: p.circulation.hr || '',
             bp: p.circulation.bp || '',
@@ -862,6 +933,9 @@ document.addEventListener('DOMContentLoaded', () => {
             gcs: gcsTot,
             pupils: pupils
         };
+        // These were measured earlier than the time on the row, so it is marked as copied until checked
+        if([row.hr, row.bp, row.rr, row.spo2, row.onO2, row.temp, row.gcs, row.pupils].some(v => v !== '')) row.copiedFrom = 'primary survey';
+        return row;
     }
     getEl('btnAddObs').addEventListener('click', () => {
         if(patientData.obs.length === 0) {
@@ -920,7 +994,7 @@ document.addEventListener('DOMContentLoaded', () => {
         div.className = "mb-4 pb-4 border-b border-slate-300 last:border-0";
         let tagsHtml = `<div class="flex flex-wrap gap-2 mb-2">`;
         area.tags.forEach(tag => {
-            tagsHtml += `<label class="cursor-pointer"><input type="checkbox" class="tag-checkbox hidden" data-area="${area.id}" value="${tag}"><span class="px-2 py-1 text-xs border-2 border-slate-300 rounded hover:bg-slate-50 transition select-none font-bold text-slate-600">${tag}</span></label>`;
+            tagsHtml += `<label class="cursor-pointer relative"><input type="checkbox" class="tag-checkbox" data-area="${area.id}" value="${tag}"><span class="px-2 py-1 text-xs border-2 border-slate-300 rounded hover:bg-slate-50 transition select-none font-bold text-slate-600">${tag}</span></label>`;
         });
         tagsHtml += `</div>`;
         
@@ -969,13 +1043,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }));
     }
 
-    // --- QUICK-TAP PRESETS (Pupils — replaces value rather than appending) ---
+    // --- QUICK-TAP PRESETS (Pupils) ---
+    // A size replaces a size and a reaction replaces a reaction, so "5mm" then "Fixed" keeps both.
+    // Anything else in the box (typed text, "Equal & reactive") is replaced.
     function initPresetButtons(containerId, inputId) {
         const container = getEl(containerId);
         const input = getEl(inputId);
         if(!container || !input) return;
         container.querySelectorAll('.preset-btn').forEach(btn => btn.addEventListener('click', () => {
-            input.value = btn.dataset.val;
+            const isSize = v => /^\d+mm$/.test(v), presets = [...container.querySelectorAll('.preset-btn')].map(b => b.dataset.val);
+            const kept = input.value.split(',').map(v => v.trim()).filter(v => presets.includes(v) && isSize(v) !== isSize(btn.dataset.val));
+            input.value = [...kept, btn.dataset.val].sort((a, b) => isSize(b) - isSize(a)).join(', ');
             input.dispatchEvent(new Event('input', { bubbles: true }));
         }));
     }
@@ -993,16 +1071,21 @@ document.addEventListener('DOMContentLoaded', () => {
         const m = mins % 60;
         el.textContent = h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
     }
-    setInterval(updateDeptClock, 15000);
+    // The TXA time limit passes without anyone touching the form, so it is re-checked with the clock and on returning to the page
+    const onClockTick = () => { updateDeptClock(); updateTxaNotice(); };
+    setInterval(onClockTick, 15000);
+    document.addEventListener('visibilitychange', () => { if(!document.hidden) onClockTick(); });
 
-    function setTrendArrow(elId, currentVal, lastVal) {
+    // Shows how the latest observation has moved from the primary survey, with its value so the direction is plain
+    function setTrendArrow(elId, primaryVal, latestVal) {
         const el = getEl(elId);
         if(!el) return;
-        const c = parseFloat(currentVal), l = parseFloat(lastVal);
-        if(currentVal === '' || currentVal === undefined || currentVal === null || lastVal === '' || lastVal === undefined || lastVal === null || isNaN(c) || isNaN(l)) { el.textContent = ''; el.title = ''; el.style.color = ''; return; }
-        if(c > l) { el.textContent = '↑'; el.title = `Was ${lastVal}`; el.style.color = '#0369a1'; }
-        else if(c < l) { el.textContent = '↓'; el.title = `Was ${lastVal}`; el.style.color = '#b45309'; }
-        else { el.textContent = '→'; el.title = `Unchanged from ${lastVal}`; el.style.color = '#64748b'; }
+        const was = parseFloat(primaryVal), now = parseFloat(latestVal);
+        if(isNaN(was) || isNaN(now)) { el.textContent = ''; el.title = ''; el.style.color = ''; return; }
+        const [arrow, colour] = now > was ? ['↑', '#0369a1'] : now < was ? ['↓', '#b45309'] : ['→', '#64748b'];
+        el.textContent = `${arrow} now ${now}`;
+        el.title = `Latest observation ${now}, primary survey ${was}`;
+        el.style.color = colour;
     }
 
     function updateTrendArrows() {
@@ -1014,7 +1097,8 @@ document.addEventListener('DOMContentLoaded', () => {
             gcsTotalEl.textContent = gcsTot === null ? '—' : gcsTot;
             gcsTotalEl.style.color = gcsTot === null ? '#94a3b8' : (gcsTot <= 8 ? '#b91c1c' : (gcsTot <= 13 ? '#b45309' : '#1e293b'));
         }
-        const lastObs = p.obs.length ? p.obs[p.obs.length - 1] : null;
+        // Copied rows are not new measurements until they have been checked
+        const lastObs = p.obs.filter(o => !o.copiedFrom).pop();
         if(!lastObs) {
             ['hr_trend', 'bp_trend', 'rr_trend', 'sats_trend', 'temp_trend', 'gcs_trend'].forEach(id => { const el = getEl(id); if(el) { el.textContent = ''; el.title = ''; } });
             return;
@@ -1024,9 +1108,7 @@ document.addEventListener('DOMContentLoaded', () => {
         setTrendArrow('sats_trend', p.breathing.sats, lastObs.spo2);
         setTrendArrow('temp_trend', p.exposure.temp, lastObs.temp);
         setTrendArrow('gcs_trend', gcsTot === null ? '' : gcsTot, lastObs.gcs);
-        const bpSys = (p.circulation.bp || '').split('/')[0];
-        const lastBpSys = (lastObs.bp || '').split('/')[0];
-        setTrendArrow('bp_trend', bpSys, lastBpSys);
+        setTrendArrow('bp_trend', parseBp(p.circulation.bp).sys, parseBp(lastObs.bp).sys);
     }
 
     // GCS total, or null unless all three components have been assessed
@@ -1045,14 +1127,14 @@ document.addEventListener('DOMContentLoaded', () => {
             el.textContent = hit ? hit[0] : '';
             if(hit) el.style.color = hit[1];
         };
-        const hr = parseFloat(p.circulation.hr), sys = parseInt((p.circulation.bp || '').split('/')[0]);
+        const hr = parseFloat(p.circulation.hr), { sys, valid: bpValid } = parseBp(p.circulation.bp);
         const rr = parseFloat(p.breathing.rr), sats = parseFloat(p.breathing.sats);
         const temp = parseFloat(p.exposure.temp), glucose = parseFloat(p.disability.glucose);
         // A comparison with NaN is false, so an empty field never raises an alert
         show('hr_alert', child ? null : hr < 40 ? ['⚠️ Bradycardia', RED] : hr > 150 ? ['⚠️ Tachycardia', RED] : hr > 100 ? ['↑ Tachycardia', AMBER] : null);
-        show('bp_alert', child ? null : sys < 90 ? ['⚠️ Hypotension', RED] : sys > 200 ? ['⚠️ Hypertension', RED] : null);
+        show('bp_alert', !bpValid ? ['Check BP: enter as 120/80', AMBER] : child ? null : sys < 90 ? ['⚠️ Hypotension', RED] : sys > 200 ? ['⚠️ Hypertension', RED] : null);
         show('rr_alert', child ? null : rr < 8 ? ['⚠️ Severe Bradypnoea', RED] : rr <= 11 ? ['↓ Bradypnoea', AMBER] : rr > 24 ? ['⚠️ Severe Tachypnoea', RED] : rr >= 21 ? ['↑ Tachypnoea', AMBER] : null);
-        show('sats_alert', sats < 90 ? ['⚠️ Severe Hypoxia', RED] : sats <= 93 ? ['↓ Hypoxia', AMBER] : null);
+        show('sats_alert', sats < 0 || sats > 100 ? ['Check sats: must be 0 to 100%', AMBER] : sats < 90 ? ['⚠️ Severe Hypoxia', RED] : sats <= 93 ? ['↓ Hypoxia', AMBER] : null);
         show('temp_alert', temp < 35 ? ['⚠️ Hypothermia', RED] : temp < 36 ? ['↓ Below 36°C', AMBER] : temp >= 39 ? ['⚠️ High Fever', RED] : temp >= 38 ? ['↑ Fever', AMBER] : null);
         show('glucose_alert', glucose < 4.0 ? ['⚠️ Hypoglycaemia', RED] : null);
         document.querySelectorAll('.child-notice').forEach(el => el.classList.toggle('hidden', !child));
@@ -1063,12 +1145,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const p = patientData;
         const msgs = [];
         const ph = p.atmist.phDrugs.find(d => d.name === 'TXA');
-        const structured = p.atmist.txaBolusDose !== 'None' || !!p.atmist.txaBolusTime;
+        const structured = txaDosed(p.atmist.txaBolusDose) || !!p.atmist.txaBolusTime;
+        const infusion = p.atmist.txaInfusion === true || !!p.atmist.txaInfusionTime;
         if(structured) msgs.push(`TXA already recorded pre-hospital${p.atmist.txaBolusTime ? ` @ ${p.atmist.txaBolusTime}` : ' (time not recorded)'}. Check the dose given before giving more.`);
         else if(ph) msgs.push(`TXA already recorded pre-hospital${ph.time ? ` @ ${ph.time}` : ' (time not recorded)'}. Check the dose given before giving more.`);
-        const edGiven = p.circulation.txa && p.circulation.txa !== 'None';
-        const mins = minutesBetween(p.atmist.time, getTime());
-        if(!ph && !structured && !edGiven && mins !== null && mins > 180) msgs.push(`More than 3 hours since the recorded time of incident (${p.atmist.time}). NICE NG39: do not give TXA after 3 hours unless there is evidence of hyperfibrinolysis.`);
+        if(infusion) msgs.push(`TXA infusion already recorded pre-hospital${p.atmist.txaInfusionTime ? ` @ ${p.atmist.txaInfusionTime}` : ' (time not recorded)'}. Check the dose given before giving more.`);
+        const edGiven = txaDosed(p.circulation.txa) || !!p.circulation.txaTime;
+        const since = minutesSince(p.atmist.time);
+        if(!ph && !structured && !infusion && !edGiven && since && since.mins > 180) msgs.push(`${since.unsure
+            ? `The recorded time of incident (${p.atmist.time}) is later than the time now, so check it. If it was yesterday, it was more than 3 hours ago.`
+            : `More than 3 hours since the recorded time of incident (${p.atmist.time}).`} NICE NG39: do not give TXA after 3 hours unless there is evidence of hyperfibrinolysis.`);
         const el = getEl('txa_notice');
         el.textContent = msgs.join(' ');
         el.classList.toggle('hidden', !msgs.length);
@@ -1076,7 +1162,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- NOTE GENERATION (RICH TEXT) ---
     function updateNotes() {
+        dropContradictedNormals();
         const p = escapedCopy(patientData);
+        updateConsultantPresenceStr();
+        refreshNews2Cells();
         updateAlerts();
         updateTxaNotice();
         updateDeptClock();
@@ -1085,9 +1174,8 @@ document.addEventListener('DOMContentLoaded', () => {
         let calcHtml = "";
         const calcDisplay = getEl('calc_results');
         let calcShown = false;
-        const bp = p.circulation.bp || "";
         const hr = parseInt(p.circulation.hr);
-        const [sys, dia] = bp.split('/').map(v => parseInt(v));
+        const { sys, dia } = parseBp(patientData.circulation.bp);
         if(sys > 0) {
             const plain = [], shown = [];
             if(!isNaN(dia)) {
@@ -1095,9 +1183,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 plain.push(`MAP ${map}`); shown.push(`MAP: ${map} mmHg`);
             }
             if(!isNaN(hr)) {
-                const si = (hr/sys).toFixed(2);
+                const ratio = hr/sys, si = ratio.toFixed(2); // rounded for display only
                 // The colour thresholds are for adults
-                const siColour = isUnder16() ? '' : parseFloat(si) >= 1.0 ? 'color:#dc2626;font-weight:bold;' : parseFloat(si) >= 0.7 ? 'color:#b45309;font-weight:bold;' : '';
+                const siColour = isUnder16() ? '' : ratio >= 1.0 ? 'color:#dc2626;font-weight:bold;' : ratio >= 0.7 ? 'color:#b45309;font-weight:bold;' : '';
                 plain.push(`SI: ${si}`); shown.push(`<span style="${siColour}">SI: ${si}</span>`);
             }
             if(shown.length) {
@@ -1177,8 +1265,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if(as.extrication) atSceneParts.push(`Extrication: ${as.extrication}${as.extricationTime ? ` (@ ${as.extricationTime})` : ''}`);
         if(atSceneParts.length) h += `At Scene: ${atSceneParts.join(', ')}<br>`;
 
-        if(p.atmist.txaBolusDose !== 'None' || p.atmist.txaBolusTime) h += `TXA Bolus (Pre-Hosp): ${p.atmist.txaBolusDose === 'None' ? 'dose not recorded' : p.atmist.txaBolusDose}${p.atmist.txaBolusTime ? ` (@ ${p.atmist.txaBolusTime})` : ''}<br>`;
-        if(p.atmist.txaInfusion) h += `TXA Infusion (Pre-Hosp): Yes${p.atmist.txaInfusionTime ? ` (@ ${p.atmist.txaInfusionTime})` : ''}<br>`;
+        if(txaDosed(p.atmist.txaBolusDose) || p.atmist.txaBolusTime) h += `TXA Bolus (Pre-Hosp): ${txaDosed(p.atmist.txaBolusDose) ? p.atmist.txaBolusDose : 'dose not recorded'}${p.atmist.txaBolusTime ? ` (@ ${p.atmist.txaBolusTime})` : ''}<br>`;
+        if(p.atmist.txaInfusion || p.atmist.txaInfusionTime) h += `TXA Infusion (Pre-Hosp): ${p.atmist.txaInfusion ? 'Yes' : UNCONFIRMED}${p.atmist.txaInfusionTime ? ` (@ ${p.atmist.txaInfusionTime})` : ''}<br>`;
 
         if(p.prehosp.notes) h+= `Pre-Hospital Notes: ${p.prehosp.notes}<br>`;
         const hx = p.prehosp.history;
@@ -1216,7 +1304,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if(breathingTx.length) h += `   <b style="font-weight: bold;">Treatment Given:</b> ${breathingTx.join(', ')}.<br>`;
         
         h += `<b style="font-weight: bold;">Circulation:</b> HR ${orNR(p.circulation.hr)} | BP ${orNR(p.circulation.bp)}${calcHtml} | CRT ${orNR(p.circulation.crt, 's')}.<br>`;
-        if(p.circulation.txa !== 'None' || p.circulation.txaTime) h += `   <b style="font-weight: bold;">TXA Given:</b> ${p.circulation.txa === 'None' ? 'dose not recorded' : p.circulation.txa} ${p.circulation.txaTime ? `(@ ${p.circulation.txaTime}${elapsedStr(p.arrival.time, p.circulation.txaTime)})` : ''}.<br>`;
+        if(txaDosed(p.circulation.txa) || p.circulation.txaTime) h += `   <b style="font-weight: bold;">TXA Given:</b> ${txaDosed(p.circulation.txa) ? p.circulation.txa : 'dose not recorded'} ${p.circulation.txaTime ? `(@ ${p.circulation.txaTime}${elapsedStr(p.arrival.time, p.circulation.txaTime)})` : ''}.<br>`;
         
         let validLines = p.circulation.lines.filter(l => l.type || l.location || l.locationDetail || l.size).map(l => {
             const siteDetail = l.locationDetail ? `${l.location ? l.location + ' - ' : ''}${l.locationDetail}` : (l.location || '');
@@ -1275,7 +1363,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 let obsLine = `[${o.time || '-'}] HR ${o.hr || '-'} | BP ${o.bp || '-'} | RR ${o.rr || '-'} | SpO2 ${o.spo2 ? o.spo2 + '%' : '-'} (${o.onO2 === true ? 'O2' : o.onO2 === false ? 'Air' : 'O2 status not recorded'}) | Temp ${o.temp ? o.temp + '\u00b0C' : '-'} | GCS ${o.gcs || '-'}`;
                 if(o.pupils) obsLine += ` | Pupils ${o.pupils}`;
                 const news = news2Exclusion() ? null : calcNews2(o);
-                if(news) obsLine += ` | <b style="font-weight:bold;">NEWS2: ${news.total}${news.partial ? ' (partial)' : ''} - ${news.band}</b>`;
+                if(news && news.invalid) obsLine += ` | <b style="font-weight:bold;">NEWS2 not calculated (check ${news.invalid.join(', ')})</b>`;
+                else if(news) obsLine += ` | <b style="font-weight:bold;">NEWS2: ${news.total}${news.partial ? ' (partial)' : ''} - ${news.band}</b>`;
                 if(o.copiedFrom) obsLine += ` | <b style="font-weight:bold;">Copied from ${o.copiedFrom}, not confirmed as re-measured</b>`;
                 h += obsLine + `<br>`;
             });
@@ -1299,8 +1388,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const inv = p.investigations;
         if(inv.rotem) h += `ROTEM: Yes${inv.rotemTime ? ` (@ ${inv.rotemTime})` : ''}.${inv.rotemResults ? ` Results: ${inv.rotemResults}` : ''}<br>`;
+        else if(inv.rotemResults) h += `ROTEM: ${UNCONFIRMED}. Results: ${inv.rotemResults}<br>`;
         if(inv.ctTrauma) h += `CT Trauma: Yes${inv.ctTraumaTime ? ` (@ ${inv.ctTraumaTime})` : ''}<br>`;
         if(inv.ctHotReport) h += `<b style="font-weight: bold;">CT Hot Report:</b> Yes${inv.ctHotReportTime ? ` (@ ${inv.ctHotReportTime})` : ''}.${inv.ctHotReportFindings ? ` Salient findings: ${inv.ctHotReportFindings}` : ''}<br>`;
+        else if(inv.ctHotReportFindings) h += `<b style="font-weight: bold;">CT Hot Report:</b> ${UNCONFIRMED}. Salient findings: ${inv.ctHotReportFindings}<br>`;
         if(inv.edIntubation) h += `ED Intubation: Yes${inv.edIntubationTime ? ` (@ ${inv.edIntubationTime})` : ''}<br>`;
         if(inv.chestDrain) h += `Chest Drain: Yes${inv.chestDrainSide ? ` (${inv.chestDrainSide})` : ''}${inv.chestDrainTime ? ` (@ ${inv.chestDrainTime})` : ''}<br>`;
         if(inv.otherImaging) h += `Other Imaging: ${inv.otherImaging}<br>`;
@@ -1325,10 +1416,12 @@ document.addEventListener('DOMContentLoaded', () => {
             s += `<b style="font-weight: bold;">Visual Acuity:</b> Left: ${p.secondary.visualAcuity.left || 'Not tested'}, Right: ${p.secondary.visualAcuity.right || 'Not tested'}.<br><br>`;
         }
 
-        if(p.secondary.logroll.done || p.secondary.pr.done) {
+        if(p.secondary.logroll.done || p.secondary.pr.done || p.secondary.logroll.findings || p.secondary.pr.findings) {
             s += `<b style="font-weight: bold;">Log Roll & Pelvic Check:</b><br>`;
             if(p.secondary.logroll.done) s += `Log roll performed. Findings: ${p.secondary.logroll.findings || 'not recorded'}.<br>`;
+            else if(p.secondary.logroll.findings) s += `Log roll: ${UNCONFIRMED}. Findings: ${p.secondary.logroll.findings}.<br>`;
             if(p.secondary.pr.done) s += `PR exam performed. Findings: ${p.secondary.pr.findings || 'not recorded'}.<br>`;
+            else if(p.secondary.pr.findings) s += `PR exam: ${UNCONFIRMED}. Findings: ${p.secondary.pr.findings}.<br>`;
             s += `<br>`;
         }
 
@@ -1401,7 +1494,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 const tag = node.tagName;
                 const nowBold = inBold || tag === 'B' || tag === 'STRONG';
                 if (tag === 'BR') { out += '\n'; return; }
+                // Pressing Enter in the note makes a new block, not a BR: it needs its own line here too
+                const block = ['DIV', 'P', 'LI', 'UL', 'OL', 'TR', 'TABLE'].includes(tag) || /^H[1-6]$/.test(tag);
+                if (block && out && !out.endsWith('\n')) out += '\n';
                 node.childNodes.forEach(child => walk(child, nowBold));
+                if (block && !out.endsWith('\n')) out += '\n';
             }
         }
         el.childNodes.forEach(child => walk(child, false));
@@ -1409,9 +1506,8 @@ document.addEventListener('DOMContentLoaded', () => {
         return out.replace(/\n{3,}/g, '\n\n').trim();
     }
 
-    async function copyRichText(id) {
+    async function copyRichText(id, btn) {
         const el = getEl(id);
-        const btn = id.includes('Initial') ? getEl('copyInitial') : getEl('copySecondary');
         const showSuccess = () => {
             const orig = btn.textContent;
             btn.textContent = '✅ Copied!';
@@ -1444,30 +1540,30 @@ document.addEventListener('DOMContentLoaded', () => {
                     ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
                     document.body.appendChild(ta);
                     ta.select();
-                    document.execCommand('copy');
+                    const copied = document.execCommand('copy');
                     document.body.removeChild(ta);
+                    if(!copied) throw new Error('copy refused');
                     showSuccess();
                 } catch(e3) { alert('Copy failed — please select and copy the text manually.'); }
             }
         }
     }
 
-    getEl('copyInitial').addEventListener('click', () => copyRichText('initialNoteOutput'));
-    getEl('copySecondary').addEventListener('click', () => copyRichText('secondaryNoteOutput'));
+    getEl('copyInitial').addEventListener('click', e => copyRichText('initialNoteOutput', e.currentTarget));
+    getEl('copySecondary').addEventListener('click', e => copyRichText('secondaryNoteOutput', e.currentTarget));
 
     // --- LISTENERS ---
     const bind = (id, obj, key) => { const el = getEl(id); if(el) el.addEventListener('input', e => { obj[key] = e.target.value; updateNotes(); }); };
     const bindSel = (id, obj, key) => { const el = getEl(id); if(el) el.addEventListener('change', e => { obj[key] = e.target.value; updateNotes(); }); };
     const bindCheck = (id, obj, key) => { const el = getEl(id); if(el) el.addEventListener('change', e => { obj[key] = e.target.checked; updateNotes(); }); };
 
-    window._updateArrivalTime = (v) => { patientData.arrival.time = v; updateNotes(); };
+    bind('arrival_time', patientData.arrival, 'time');
     getEl('btn-arrival-now').addEventListener('click', () => {
-        const t = getTime();
+        const t = getTime(), recorded = patientData.arrival.time;
+        if(recorded && recorded !== t && !confirm(`Replace the recorded arrival time (${recorded}) with the time now (${t})?`)) return;
         patientData.arrival.time = t;
-        const btn = getEl('btn-arrival-now');
-        btn.innerHTML = `ARRIVAL TIME: <input type="time" value="${t}" class="arrival-time-edit" oninput="window._updateArrivalTime(this.value)">`;
-        btn.classList.add('bg-green-600', 'hover:bg-green-700');
-        btn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
+        getEl('arrival_time').value = t;
+        showArrivalTimeBox();
         updateNotes();
     });
 
@@ -1481,7 +1577,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('input[name="breathing_o2"]').forEach(r => r.addEventListener('change', e => { 
         patientData.breathing.o2 = e.target.value; 
         getEl('fio2_container').classList.toggle('hidden', e.target.value === 'Air');
-        if(e.target.value === 'Air') patientData.breathing.fio2 = ''; 
+        if(e.target.value === 'Air') { patientData.breathing.fio2 = ''; getEl('breathing_fio2').value = ''; }
         updateNotes(); 
     }));
 
@@ -1513,6 +1609,10 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (e.target.id === 'btn-txa-now') {
             const t = stamp;
             patientData.circulation.txaTime = t;
+            if(patientData.circulation.txa === 'None') { // a timed dose was given, so "None" no longer stands
+                patientData.circulation.txa = '';
+                document.querySelector('input[name="txaGiven"][value="None"]').checked = false;
+            }
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (e.target.id === 'btn-ecg-now') {
@@ -1540,11 +1640,17 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (type === 'TxaBolus') {
             const t = stamp;
             patientData.atmist.txaBolusTime = t;
+            if(patientData.atmist.txaBolusDose === 'None') {
+                patientData.atmist.txaBolusDose = '';
+                document.querySelector('input[name="txaBolusDose"][value="None"]').checked = false;
+            }
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'TxaInfusion') {
             const t = stamp;
             patientData.atmist.txaInfusionTime = t;
+            patientData.atmist.txaInfusion = true;
+            setCheck2Radio('txaInfusion', true);
             e.target.classList.add('recorded');
             e.target.innerText = t;
         } else if (type === 'EfastCompleted') {
@@ -1598,7 +1704,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if(e.target.dataset.adj) {
             e.target.classList.toggle('active');
             const adj = e.target.dataset.adj;
-            if(adj === 'None') patientData.airway.adjuncts = ['None'];
+            if(adj === 'None') patientData.airway.adjuncts = e.target.classList.contains('active') ? ['None'] : [];
             else {
                 patientData.airway.adjuncts = patientData.airway.adjuncts.filter(x => x !== 'None');
                 if(patientData.airway.adjuncts.includes(adj)) patientData.airway.adjuncts = patientData.airway.adjuncts.filter(x => x !== adj);
@@ -1649,6 +1755,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     getEl('btnNoInjurySites').addEventListener('click', () => {
+        const hasExisting = patientData.circulation.bodyFindings.some(f => f.s && f.s !== 'None');
+        if(hasExisting && !confirm('This will clear the positive injury/bleeding findings already recorded. Continue?')) return;
         patientData.circulation.bodyFindings = BODY_REGION_OPTS.map(opt => ({ f: opt, s: 'None' }));
         document.querySelectorAll('#circ_body_findings .lr-btn').forEach(b => b.classList.remove('active'));
         document.querySelectorAll('#circ_body_findings .lr-btn[data-s="None"]').forEach(b => b.classList.add('active'));
@@ -1754,11 +1862,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if(noneBtn) {
             noneBtn.addEventListener('click', () => {
                 const removed = getArray().slice();
-                if(removed.length) showUndoToast(`Cleared ${removed.length} treatment${removed.length === 1 ? '' : 's'}`, () => {
+                const typedEl = freeTextId && getEl(freeTextId);
+                const typed = typedEl && typedEl.value.trim() !== 'None' ? typedEl.value : '';
+                if(typed.trim() && !confirm(`Replace the treatment already typed ("${typed}") with None?`)) return;
+                const count = removed.length + (typed.trim() ? 1 : 0);
+                if(count) showUndoToast(`Cleared ${count} treatment${count === 1 ? '' : 's'}`, () => {
                     getArray().push(...removed);
                     removed.forEach(t => { const b = btnsContainer.querySelector(`.treat-btn[data-tx="${t.name}"]`); if(b) b.classList.add('active'); });
                     const fEl = freeTextId && getEl(freeTextId);
-                    if(fEl && fEl.value === 'None') { fEl.value = ''; fEl.dispatchEvent(new Event('input', { bubbles: true })); }
+                    if(fEl && fEl.value === 'None') { fEl.value = typed; fEl.dispatchEvent(new Event('input', { bubbles: true })); }
                     renderTreatmentList(listContainerId);
                     updateNotes();
                 });
@@ -1882,7 +1994,8 @@ document.addEventListener('DOMContentLoaded', () => {
         e.target.classList.toggle('active');
         const d = e.target.dataset.d;
         const isActive = e.target.classList.contains('active');
-        if(isActive) patientData.atmist.phDrugs.push({ name: d, time: getTime() });
+        // Given before arrival, so the time now would be wrong: the time stays blank until it is typed in
+        if(isActive) patientData.atmist.phDrugs.push({ name: d, time: '' });
         else patientData.atmist.phDrugs = patientData.atmist.phDrugs.filter(x => x.name !== d);
         renderPhDrugs();
         updateNotes();
@@ -2011,6 +2124,11 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.classList.add('recorded');
             btn.innerText = t;
         }
+        if(!e.target.checked) { // not done, so no time either
+            patientData.ecg.time = '';
+            getEl('btn-ecg-now').classList.remove('recorded');
+            getEl('btn-ecg-now').innerText = '🕒 Now';
+        }
         updateNotes();
     });
     bind('ecg_findings', patientData.ecg, 'findings');
@@ -2073,23 +2191,13 @@ document.addEventListener('DOMContentLoaded', () => {
     // TXA Bolus / Infusion (pre-hospital structured box)
     document.querySelectorAll('input[name="txaBolusDose"]').forEach(r => r.addEventListener('change', e => {
         patientData.atmist.txaBolusDose = e.target.value;
+        // Given before arrival, so choosing a dose does not stamp the time now
         if(e.target.value === 'None') { patientData.atmist.txaBolusTime = ''; updateTimeBtn('TxaBolus', false); }
-        if(e.target.value !== 'None' && !patientData.atmist.txaBolusTime) {
-            const t = getTime();
-            patientData.atmist.txaBolusTime = t;
-            const tb = document.querySelector('.time-btn[data-for="TxaBolus"]');
-            if(tb) { tb.classList.add('recorded'); tb.innerText = t; }
-        }
         updateNotes();
     }));
     document.querySelectorAll('input[name="txaInfusion"]').forEach(r => r.addEventListener('change', e => {
         patientData.atmist.txaInfusion = (e.target.value === 'Y');
-        if(patientData.atmist.txaInfusion && !patientData.atmist.txaInfusionTime) {
-            const t = getTime();
-            patientData.atmist.txaInfusionTime = t;
-            const tb = document.querySelector('.time-btn[data-for="TxaInfusion"]');
-            if(tb) { tb.classList.add('recorded'); tb.innerText = t; }
-        }
+        if(!patientData.atmist.txaInfusion) { patientData.atmist.txaInfusionTime = ''; updateTimeBtn('TxaInfusion', false); }
         updateNotes();
     }));
 
@@ -2137,6 +2245,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const areaId = e.target.dataset.area || e.target.id.replace('ss_', '');
         if (e.target.tagName === 'TEXTAREA') {
             patientData.secondary[areaId].text = e.target.value;
+            // Typed details may contradict "Normal", so it has to be tapped again if it still applies
+            if(e.target.value.trim() && patientData.secondary[areaId].normal) { patientData.secondary[areaId].normal = false; updateSsNormalBtn(areaId); }
             updateNotes();
         }
     });
@@ -2275,31 +2385,56 @@ document.addEventListener('DOMContentLoaded', () => {
             data.tags = [];
             document.querySelectorAll(`.tag-checkbox[data-area="${areaId}"]`).forEach(c => { c.checked = false; });
         }
+        if(!data.normal) {
+            if(data.text.trim() && !confirm(`Details are typed for ${btn.dataset.label}. Add the Normal statement beside them?`)) return;
+            if(areasInjuredElsewhere().has(areaId) && !confirm(`An abnormal finding affecting ${btn.dataset.label} is already recorded. Mark it Normal anyway?`)) return;
+        }
         data.normal = !data.normal;
         updateSsNormalBtn(areaId);
         updateNotes();
     });
 
-    function areasInjuredInPrimary() {
+    // Areas of the secondary survey with an abnormal finding recorded in the primary survey or the limb neurology
+    function areasInjuredElsewhere() {
         const map = { Scalp: ['head'], Face: ['face'], Chest: ['chest'], Abdomen: ['abdo'], Pelvis: ['pelvis'], Back: ['back'], Arms: ['limbs', 'hands'], Legs: ['limbs'] };
         const areas = new Set();
         patientData.circulation.bodyFindings.filter(f => f.s !== 'None').forEach(f => (map[f.f] || []).forEach(a => areas.add(a)));
         if(patientData.breathing.findings.some(f => f.s !== 'None')) areas.add('chest');
         const d = patientData.disability;
         if([d.pupilL, d.pupilR].some(v => /fixed|sluggish|unreactive|blown/i.test(v)) || (d.pupilL && d.pupilR && d.pupilL !== d.pupilR)) areas.add('eyes');
+        const ne = patientData.neuroExam;
+        const deficit = keys => keys.some(k => ne[k] && ne[k] !== '5/5' && ne[k] !== 'Intact');
+        if(deficit(Object.keys(ne))) areas.add('limbs');
+        if(deficit(['pul', 'sul', 'pur', 'sur'])) areas.add('hands');
         return areas;
     }
 
+    // An abnormal finding recorded after an area was marked Normal takes the Normal statement back out of the note.
+    // Only newly recorded findings count, so an area can still be marked Normal on purpose beside an older one.
+    let knownInjured = null;
+    function dropContradictedNormals() {
+        const active = document.activeElement;
+        if(active && active.id.startsWith('disability_pupil_')) return; // wait until the pupil has been fully typed
+        const injured = areasInjuredElsewhere();
+        const dropped = knownInjured ? SS_AREAS.filter(a => injured.has(a.id) && !knownInjured.has(a.id) && patientData.secondary[a.id].normal) : [];
+        knownInjured = injured;
+        if(!dropped.length) return;
+        const setNormal = v => dropped.forEach(a => { patientData.secondary[a.id].normal = v; updateSsNormalBtn(a.id); });
+        setNormal(false);
+        showUndoToast(`${dropped.map(a => a.label).join(', ')} no longer marked Normal: an abnormal finding was recorded`, () => { setNormal(true); updateNotes(); });
+    }
+    ['disability_pupil_left', 'disability_pupil_right'].forEach(id => getEl(id).addEventListener('change', () => setTimeout(updateNotes)));
+
     getEl('btnSsRemainingNormal').addEventListener('click', () => {
         const unassessed = SS_AREAS.filter(a => { const d = patientData.secondary[a.id]; return !d.normal && !d.tags.length && !d.text; });
-        const injured = areasInjuredInPrimary();
+        const injured = areasInjuredElsewhere();
         const remaining = unassessed.filter(a => !injured.has(a.id));
         const skipped = unassessed.filter(a => injured.has(a.id)).map(a => a.label).join(', ');
         if(remaining.length === 0) {
-            if(skipped) alert(`Not marked Normal, because the primary survey recorded a finding: ${skipped}`);
+            if(skipped) alert(`Not marked Normal, because an abnormal finding is already recorded: ${skipped}`);
             return;
         }
-        if(!confirm(`Mark these unassessed areas as Normal?\n${remaining.map(a => a.label).join(', ')}${skipped ? `\n\nLeft out, because the primary survey recorded a finding: ${skipped}` : ''}`)) return;
+        if(!confirm(`Mark these unassessed areas as Normal?\n${remaining.map(a => a.label).join(', ')}${skipped ? `\n\nLeft out, because an abnormal finding is already recorded: ${skipped}` : ''}`)) return;
         remaining.forEach(a => { patientData.secondary[a.id].normal = true; updateSsNormalBtn(a.id); });
         updateNotes();
     });
@@ -2326,15 +2461,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const stripMeta = (obj) => { const { _savedAt, _manualEdits, _version, ...rest } = obj; return JSON.stringify(rest); };
     const PRISTINE = stripMeta(patientData);
 
-    getEl('btnResumeContinue').addEventListener('click', () => getEl('resume-modal').classList.add('hidden'));
-    let resumeIsOld = false;
+    // While the question is open nothing behind it can be reached, by mouse or by keyboard
+    function showResumeModal(open) {
+        const modal = getEl('resume-modal');
+        modal.classList.toggle('hidden', !open);
+        [...document.body.children].forEach(el => { if(el !== modal) el.inert = open; });
+    }
+    getEl('btnResumeContinue').addEventListener('click', () => { showResumeModal(false); holdSave = false; });
     getEl('btnResumeNew').addEventListener('click', () => {
-        if(!resumeIsOld && !confirm('This permanently deletes the saved record. Start a new patient?')) return;
+        if(!confirm('This permanently deletes the saved record. Start a new patient?')) return;
         clearRecordAndReload();
     });
 
     function maybeShowResumePrompt() {
-        if(stripMeta(patientData) === PRISTINE) return;
+        const noteEdited = !!(patientData._manualEdits.initial || patientData._manualEdits.secondary);
+        if(stripMeta(patientData) === PRISTINE && !noteEdited) { holdSave = false; return; }
         const savedAt = patientData._savedAt ? new Date(patientData._savedAt) : null;
         getEl('resume-saved-at').textContent = savedAt && !isNaN(savedAt)
             ? `Last saved ${savedAt.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.`
@@ -2343,9 +2484,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if(patientData.arrival.time) bits.push(`Arrival ${patientData.arrival.time}`);
         if(patientData.atmist.age) bits.push(`Age ${patientData.atmist.age}`);
         if(patientData.atmist.mech) bits.push(patientData.atmist.mech);
+        if(noteEdited) bits.push('Note edited by hand');
         getEl('resume-summary').textContent = bits.length ? bits.join(' · ') : '';
         const old = !savedAt || isNaN(savedAt) || (Date.now() - savedAt.getTime()) > 12 * 3600 * 1000;
-        resumeIsOld = old;
         getEl('resume-old-warning').classList.toggle('hidden', !old);
         // The likely choice comes first and in blue: carry on with a recent record, start afresh after an old one
         const PRIMARY = ['bg-blue-600', 'text-white', 'font-black', 'hover:bg-blue-700'];
@@ -2354,17 +2495,18 @@ document.addEventListener('DOMContentLoaded', () => {
         getEl(likely).classList.remove(...SECONDARY); getEl(likely).classList.add(...PRIMARY);
         getEl(other).classList.remove(...PRIMARY); getEl(other).classList.add(...SECONDARY);
         getEl(likely).parentElement.prepend(getEl(likely));
-        getEl('resume-modal').classList.remove('hidden');
-        getEl(likely).focus();
+        showResumeModal(true);
+        // An old record's likely choice deletes it, so Enter must not trigger it straight away
+        getEl(old ? 'resume-title' : likely).focus();
     }
 
     window.addEventListener('storage', e => {
-        if(e.key === STORAGE_KEY || e.key === null) getEl('other-tab-banner').classList.remove('hidden');
+        if((e.key === STORAGE_KEY || e.key === null) && changedElsewhere()) markStaleTab();
     });
     getEl('btnOtherTabReload').addEventListener('click', () => { suppressSave = true; location.reload(); });
 
     renderBloodProducts();
     loadState();
+    updateNotes(); // before the prompt, while saving is still held
     maybeShowResumePrompt();
-    updateNotes();
 });
