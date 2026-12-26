@@ -327,6 +327,7 @@ test('B14: lines added by hand stay separate when copied as plain text', async (
         n.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await p.click('#copyInitial');
+    await p.waitForFunction(() => window.copied && window.copied['text/plain'] !== undefined, null, { timeout: 3000 });
     assert.equal(await p.evaluate(() => window.copied['text/plain']), 'Time 12\n34 units\n\nend');
 });
 
